@@ -66,10 +66,12 @@ export function useSpeech(preferences: Preferences) {
   const queue = useRef<string[]>([])
   const index = useRef(0)
   const generation = useRef(0)
+  const restartOnResume = useRef(false)
   const utterance = useRef<SpeechSynthesisUtterance | null>(null)
 
   const stop = useCallback(() => {
     generation.current++
+    restartOnResume.current = false
     queue.current = []
     speech?.cancel()
     utterance.current = null
@@ -117,12 +119,20 @@ export function useSpeech(preferences: Preferences) {
 
   function toggle() {
     if (!speech || state === 'idle') return
-    if (state === 'paused') { speech.resume(); setState('playing') }
-    else { speech.pause(); setState('paused') }
+    if (state === 'playing') { speech.pause(); setState('paused'); return }
+    if (restartOnResume.current) {
+      restartOnResume.current = false
+      const revision = ++generation.current
+      speech.cancel()
+      speech.resume()
+      speakNext(revision)
+    } else speech.resume()
+    setState('playing')
   }
 
   function applySettings(updates: Partial<Preferences>) {
     settings.current = { ...settings.current, ...updates }
+    if (state === 'paused') restartOnResume.current = true
     if (!speech || state !== 'playing') return
     const revision = ++generation.current
     speech.cancel()

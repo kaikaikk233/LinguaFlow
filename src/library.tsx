@@ -129,7 +129,7 @@ export function Library() {
     (category === '全部' || article.category === category) && (!level || article.level === level) &&
     (!state || status(progressById.get(article.id)) === state))
   const featured = articles[0]
-  const last = articles.find((article) => article.id === progress.find((item) => !item.completed)?.articleId)
+  const last = articles.find((article) => article.id === progress[0]?.articleId)
   const latest = last && progressById.get(last.id)
 
   return <main className="page library">
@@ -145,8 +145,8 @@ export function Library() {
       <Cover article={featured} className="featured-image" />
     </section>
     {last && latest && <Link className="recent" to={'/read/' + last.id}>
-      <BookOpen size={19} /><div><small>继续上次阅读</small><strong>{last.title}</strong></div>
-      <span>{latest.percent}%</span><ArrowRight size={17} />
+      <BookOpen size={19} /><div><small>{latest.completed ? '最近读完' : '继续上次阅读'}</small><strong>{last.title}</strong></div>
+      <span>{latest.completed ? '已读' : latest.percent + '%'}</span><ArrowRight size={17} />
     </Link>}
     <div className="collection-title"><h2>探索文章</h2><span>{filtered.length} 篇文章</span></div>
     <div className="collection-filter">

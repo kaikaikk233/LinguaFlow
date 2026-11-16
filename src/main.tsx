@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BookOpen, ChartNoAxesColumnIncreasing, LibraryBig, Settings2, Tags } from 'lucide-react'
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router'
@@ -6,11 +6,12 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/newsreader'
 import './styles.css'
 import { Library } from './library'
-import { Reader } from './reader'
-import { Words } from './words'
-import { Stats } from './stats'
-import { Settings } from './settings'
 import { Empty, WorkspaceProvider } from './ui'
+
+const Reader = lazy(() => import('./reader').then((module) => ({ default: module.Reader })))
+const Words = lazy(() => import('./words').then((module) => ({ default: module.Words })))
+const Stats = lazy(() => import('./stats').then((module) => ({ default: module.Stats })))
+const Settings = lazy(() => import('./settings').then((module) => ({ default: module.Settings })))
 
 const navigation = [
   ['/', LibraryBig, '文章库'],
@@ -37,15 +38,17 @@ function Shell() {
         <span className="header-caption">外刊学习助手</span>
       </div>
     </header>
-    <div id="content">
-      <Routes>
-        <Route path="/" element={<Library />} />
-        <Route path="/read/:id" element={<Reader />} />
-        <Route path="/words" element={<Words />} />
-        <Route path="/stats" element={<Stats />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="*" element={<main className="page"><Empty title="找不到这个页面" detail="可以回到文章库继续学习。" link={['/', '返回文章库']} /></main>} />
-      </Routes>
+    <div id="content" tabIndex={-1}>
+      <Suspense fallback={<main className="page"><p className="muted" role="status">正在加载…</p></main>}>
+        <Routes>
+          <Route path="/" element={<Library />} />
+          <Route path="/read/:id" element={<Reader />} />
+          <Route path="/words" element={<Words />} />
+          <Route path="/stats" element={<Stats />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<main className="page"><Empty title="找不到这个页面" detail="可以回到文章库继续学习。" link={['/', '返回文章库']} /></main>} />
+        </Routes>
+      </Suspense>
     </div>
     {!reader && <footer className="site-footer"><span>LinguaFlow</span><span>阅读与学习记录保存在此设备</span></footer>}
   </>

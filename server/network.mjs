@@ -59,7 +59,7 @@ export async function publicRequest(input, { accept, limit, signal = AbortSignal
       lookup(hostname, options, callback) {
         lookup(hostname, { all: true, verbatim: true }).then((addresses) => {
           if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
-            callback(new Error('域名解析到了受限地址。'))
+            callback(Object.assign(new Error('域名解析到非公网地址。'), { code: 'ERR_NON_PUBLIC_ADDRESS' }))
             return
           }
           if (options.all) callback(null, addresses)
@@ -78,6 +78,9 @@ export async function publicRequest(input, { accept, limit, signal = AbortSignal
       return { status: response.status, headers: response.headers, body: '' }
     }
     return { status: response.status, headers: response.headers, body: await readLimited(response, limit) }
+  } catch (error) {
+    if (error.cause?.code === 'ERR_NON_PUBLIC_ADDRESS') throw new Error('域名解析到非公网地址，已阻止访问。')
+    throw error
   } finally {
     await dispatcher.destroy()
   }

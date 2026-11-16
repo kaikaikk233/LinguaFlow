@@ -11,7 +11,8 @@ const development = process.argv.includes('--dev')
 const api = getRequestListener(createApi().fetch)
 const root = resolve('dist')
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html', '.woff2': 'font/woff2', '.woff': 'font/woff' }
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.woff': 'font/woff' }
 let vite
 
 async function serveStatic(req, res) {

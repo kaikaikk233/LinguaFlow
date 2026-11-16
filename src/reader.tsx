@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, ArrowRight, AudioLines, BookA, Bookmark, Check, CircleCheck, FilePenLine, Highlighter, PanelRight, Pause, Play, Settings2, Sparkles, Square, Volume2, X } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, saveProgress, useLocal, wordCount, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
+import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, saveProgress, useLocal, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
 import { examples } from './examples'
 import { Cover } from './library'
 import { Empty, Modal, ReaderPreferences, request, useWorkspace, type AiMode, type AiResult } from './ui'
@@ -135,7 +135,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const [finishing, setFinishing] = useState(false)
   const [savingWord, setSavingWord] = useState(false)
   const speech = useSpeech(preferences)
-  const difficulty = estimateDifficulty(article.paragraphs)
+  const difficulty = useMemo(() => estimateDifficulty(article.paragraphs), [article.paragraphs])
   const hasAi = Boolean(workspace.config || workspace.serverAi)
   const term = selection ? normalizeTerm(selection.quote) : ''
   const singleWord = /^[a-z][a-z'-]{0,79}$/.test(term)
@@ -194,12 +194,15 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
       running = true
     })
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('pagehide', persist)
-    return () => {
+    const onPageHide = () => {
       if (scrollTimer) measure()
-      window.cancelAnimationFrame(frame); window.clearTimeout(scrollTimer); window.clearTimeout(saveTimer)
       persist()
-      window.removeEventListener('scroll', onScroll); window.removeEventListener('pagehide', persist)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      onPageHide()
+      window.cancelAnimationFrame(frame); window.clearTimeout(scrollTimer); window.clearTimeout(saveTimer)
+      window.removeEventListener('scroll', onScroll); window.removeEventListener('pagehide', onPageHide)
     }
   }, [article.id, at, initial])
 
@@ -215,6 +218,17 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
     window.addEventListener('resize', changed)
     return () => { window.clearTimeout(timer); document.removeEventListener('selectionchange', changed); window.removeEventListener('resize', changed) }
   }, [article.paragraphs])
+
+  useEffect(() => {
+    if (!sidebar && !control) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return
+      if (control) setControl(undefined)
+      else setSidebar(false)
+    }
+    document.addEventListener('keydown', closeOnEscape)
+    return () => document.removeEventListener('keydown', closeOnEscape)
+  }, [sidebar, control])
 
   async function toggleWord() {
     if (!selection || !saveable) return
@@ -275,7 +289,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
       </div>
       {control && <div className="reader-popover">
         <div className="popover-heading"><h2>{control === 'style' ? '阅读排版' : '原文朗读'}</h2>
-          <button className="icon-button" aria-label="关闭排版或朗读设置" onClick={() => setControl(undefined)}><X size={17} /></button></div>
+          <button className="icon-button" aria-label="关闭阅读控制面板" onClick={() => setControl(undefined)}><X size={17} /></button></div>
         {control === 'style' ? <ReaderPreferences /> : speech.supported ? <div className="form-stack">
           <div className="audio-controls">
             <button className="button primary" onClick={() => speech.state !== 'idle' ? speech.toggle() : startSpeech(article.paragraphs, 'article')}>
@@ -286,7 +300,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
           {speech.state !== 'idle' && <p className="muted small">{speech.kind === 'article' ? '全文朗读' : '选区朗读'} · {speech.state === 'paused' ? '已暂停' : '播放中'}</p>}
           <label>语速 <span className="control-value" aria-hidden="true">{preferences.speed.toFixed(2)}×</span><input type="range" min=".5" max="1.75" step=".05"
             value={preferences.speed} onChange={(e) => { const speed = +e.target.value; savePreferences({ speed }); speech.applySettings({ speed }) }} /></label>
-          <label>英文声音<select value={speech.voices.some((voice) => voice.voiceURI === preferences.voice) ? preferences.voice : ''}
+          <label>英文声音<select aria-label="英文声音" value={speech.voices.some((voice) => voice.voiceURI === preferences.voice) ? preferences.voice : ''}
             onChange={(e) => { const voice = e.target.value; savePreferences({ voice }); speech.applySettings({ voice }) }}>
             <option value="">浏览器默认</option>{speech.voices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} · {voice.lang}</option>)}
           </select></label>
@@ -299,7 +313,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
       <article className="reader-article">
         <header className="reader-heading">
           <div className="eyebrow">{article.category} <span>·</span> {article.original ? '原创示例素材' : '本地导入'}</div>
-          <h1 lang="en">{article.title}</h1><p>{article.summary}</p>
+          <h1 lang="en">{article.title}</h1>{article.original && <p>{article.summary}</p>}
           <div className="reader-meta"><label className="difficulty-label">难度
             <select aria-label="文章难度" value={article.level} onChange={async (e) => {
               const value = e.target.value as Article['level']
@@ -318,7 +332,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
           style={{ fontSize: preferences.fontSize + 'px', lineHeight: preferences.lineHeight }}>
           {article.paragraphs.map((value, index) => <Paragraph key={index} value={value} index={index} notes={notes} open={setEditNote} />)}
         </div>
-        <footer className="reader-end"><p>{wordCount(article.paragraphs.join(' '))} 词 · {article.paragraphs.length} 段</p>
+        <footer className="reader-end"><p>{difficulty.words} 词 · {article.paragraphs.length} 段</p>
           {progress.completed ? <button className="button primary" onClick={() => setSummary(true)}><Check size={18} />查看学习小结</button> :
             <button className="button primary" disabled={finishing} onClick={() => void complete()}><CircleCheck size={18} />标记为已完成</button>}
         </footer>

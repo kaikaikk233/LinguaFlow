@@ -20,7 +20,7 @@ function WordEditor({ word, close }: { word: Word; close: () => void }) {
       catch { notify('保存失败，请重试。', true) } finally { setBusy(false) }
     }}>
       <blockquote className="import-preview" lang="en">{word.context}</blockquote>
-      <label>掌握度<select value={status} onChange={(e) => setStatus(e.target.value as Word['status'])}>
+      <label>掌握度<select aria-label="掌握度" value={status} onChange={(e) => setStatus(e.target.value as Word['status'])}>
         {mastery.map((item) => <option key={item}>{item}</option>)}</select></label>
       <label>备注<textarea rows={4} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="添加自己的释义或记忆方法…" /></label>
       <div className="modal-actions"><button type="button" className="button secondary" onClick={close} disabled={busy}>取消</button>
