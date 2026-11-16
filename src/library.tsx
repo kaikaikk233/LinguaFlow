@@ -1,0 +1,185 @@
+import { useMemo, useState, type FormEvent } from 'react'
+import { ArrowRight, ArrowUpRight, BookOpen, Clock3, FileText, Globe2, Plus, Search, Trash2, Upload } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
+import { allArticles, db, deleteArticle, estimateDifficulty, levels, parsePlain, useLocal, wordCount, type Article, type Progress } from './data'
+import { Empty, Modal, PageHeading, request, useWorkspace } from './ui'
+
+const status = (progress?: Progress) => progress?.completed ? '已读' : progress ? '阅读中' : '未读'
+const minutes = (article: Article) => Math.max(1, Math.ceil(wordCount(article.paragraphs.join(' ')) / 130))
+type RemoteArticle = Pick<Article, 'title' | 'paragraphs' | 'author' | 'published'> & { source: string }
+export function Cover({ article, className = '' }: { article: Article; className?: string }) {
+  return article.original
+    ? <img className={'cover ' + className} src={'/covers/' + article.cover + '.jpg'} alt="" />
+    : <div className={'cover imported-cover ' + className}><FileText strokeWidth={1} size={46} /></div>
+}
+
+function ImportArticle({ close }: { close: () => void }) {
+  const [method, setMethod] = useState<'paste' | 'file' | 'url'>('paste')
+  const [title, setTitle] = useState('')
+  const [category, setCategory] = useState('自导入')
+  const [body, setBody] = useState('')
+  const [filename, setFilename] = useState('')
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [level, setLevel] = useState<Article['level'] | ''>('')
+  const [remote, setRemote] = useState<RemoteArticle>()
+  const { notify } = useWorkspace()
+  const navigate = useNavigate()
+  const parsed = useMemo(() => {
+    if (method === 'url') return remote
+    if (!body.trim()) return undefined
+    try { return parsePlain(body, filename.toLowerCase().endsWith('.md')) } catch { return undefined }
+  }, [method, remote, body, filename])
+  const difficulty = parsed && estimateDifficulty(parsed.paragraphs)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      if (method === 'url' && !remote) {
+        const result = await request<RemoteArticle>('/api/import', { url })
+        setRemote(result)
+        setTitle(result.title)
+        return
+      }
+      const content = method === 'url' ? remote! : parsePlain(body, filename.toLowerCase().endsWith('.md'))
+      const name = title.trim() || content.title
+      if (!name || name.length > 300) throw new Error('请输入 1–300 字的文章标题。')
+      const estimate = estimateDifficulty(content.paragraphs)
+      if (!estimate.words) throw new Error('正文中未找到英文单词。')
+      const article: Article = { ...(method === 'url' ? remote : {}), id: crypto.randomUUID(),
+        title: name, paragraphs: content.paragraphs, category: category.trim() || '自导入',
+        level: level || estimate.level, summary: content.paragraphs[0].slice(0, 145), original: false, cover: 0, created: Date.now() }
+      await db.articles.add(article)
+      notify('文章已导入')
+      navigate('/read/' + article.id)
+    } catch (failure) { setError((failure as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  return <Modal title="导入文章" onClose={busy ? () => {} : close}>
+    <form className="form-stack" onSubmit={submit}>
+      <div className="segmented" aria-label="导入方式">
+        {([['paste', FileText, '粘贴正文'], ['file', Upload, '上传文件'], ['url', Globe2, '公开网址']] as const).map(([key, Icon, label]) =>
+          <button key={key} type="button" aria-pressed={method === key} disabled={busy} onClick={() => {
+            setMethod(key); setError(''); setBody(''); setFilename(''); setRemote(undefined); setTitle(''); setLevel('')
+          }}><Icon size={16} />{label}</button>)}
+      </div>
+      {method === 'url' && <>
+        <label>文章网址<input type="url" placeholder="https://example.org/article" required value={url} disabled={busy}
+          onChange={(e) => { setUrl(e.target.value); setRemote(undefined); setLevel(''); setTitle('') }} /></label>
+        <p className="muted small">仅导入你有权使用的公开网页。遇到登录、订阅或动态渲染，可改用粘贴。</p>
+      </>}
+      {method === 'file' && <label className="upload-target"><Upload size={22} />选择 UTF-8 .txt 或 .md 文件
+        <input type="file" accept=".txt,.md,text/plain,text/markdown" disabled={busy}
+          onChange={async (event) => {
+            const input = event.currentTarget
+            const file = input.files?.[0]
+            if (!file) return
+            setError(''); setBody(''); setFilename(''); setTitle(''); setLevel('')
+            setBusy(true)
+            try {
+              if (!/\.(txt|md)$/i.test(file.name) || file.size > 660000) throw new Error('请选择大小合适的 .txt 或 .md 文件。')
+              const value = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+              const result = parsePlain(value, /\.md$/i.test(file.name))
+              setBody(value); setFilename(file.name); setTitle((result.title || file.name.replace(/\.[^.]+$/, '')).slice(0, 300))
+            } catch (failure) { setError(failure instanceof TypeError ? '请将文件保存为 UTF-8 编码后重试。' : (failure as Error).message) }
+            finally { setBusy(false); input.value = '' }
+          }} />{filename && <small>{filename}</small>}
+      </label>}
+      {(method === 'paste' || parsed) && <>
+        <label>文章标题<input placeholder="给文章起个名字" maxLength={300} required={!parsed?.title}
+          value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        {method === 'paste' && <label>英文正文<textarea rows={6} required value={body} maxLength={150000}
+          placeholder="粘贴英文文章，段落之间可留一空行。" onChange={(e) => { setBody(e.target.value); setLevel('') }} /></label>}
+        {difficulty && <><div className="form-row">
+          <label>分类<input value={category} maxLength={60} onChange={(e) => setCategory(e.target.value)} /></label>
+          <label>阅读难度<select value={level || difficulty.level} onChange={(e) => setLevel(e.target.value as Article['level'])}>
+            {levels.map((item) => <option key={item}>{item}</option>)}
+          </select></label>
+        </div><p className="muted small">自动估计 {difficulty.level} · {difficulty.words} 词 · 平均句长 {difficulty.average} 词 · 长词 {difficulty.long}%</p></>}
+        {method !== 'paste' && parsed && <blockquote className="import-preview">{parsed.paragraphs[0].slice(0, 320)}</blockquote>}
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="button secondary" disabled={busy} onClick={close}>取消</button>
+        <button type="submit" className="button primary" disabled={busy || (method === 'file' && !parsed)}>
+          {busy ? '处理中…' : method === 'url' && !remote ? '提取正文' : '导入并阅读'} <ArrowRight size={17} />
+        </button>
+      </div>
+    </form>
+  </Modal>
+}
+
+export function Library() {
+  const articles = allArticles(useLocal(() => db.articles.toArray(), [], [] as Article[]))
+  const progress = useLocal(() => db.progress.orderBy('lastRead').reverse().toArray(), [], [] as Progress[])
+  const progressById = new Map(progress.map((item) => [item.articleId, item]))
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('全部')
+  const [level, setLevel] = useState('')
+  const [state, setState] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [removing, setRemoving] = useState<Article>()
+  const [deleting, setDeleting] = useState(false)
+  const { notify } = useWorkspace()
+  const categories = ['全部', ...new Set(articles.map((item) => item.category))]
+  const filtered = articles.filter((article) => article.title.toLowerCase().includes(query.trim().toLowerCase()) &&
+    (category === '全部' || article.category === category) && (!level || article.level === level) &&
+    (!state || status(progressById.get(article.id)) === state))
+  const featured = articles[0]
+  const last = articles.find((article) => article.id === progress.find((item) => !item.completed)?.articleId)
+  const latest = last && progressById.get(last.id)
+
+  return <main className="page library">
+    <PageHeading kicker="THE READING ROOM" title="文章库" detail="挑一篇喜欢的文章，让阅读和学习同时发生。">
+      <button className="button primary" onClick={() => setImporting(true)}><Plus size={19} />导入文章</button>
+    </PageHeading>
+    <section className="featured" aria-label="精选文章">
+      <div className="featured-copy"><span className="feature-kicker"><span />本期精选 · EDITOR’S PICK</span>
+        <h2 lang="en">{featured.title}</h2><p>{featured.summary}</p>
+        <div className="feature-meta"><span>{featured.category}</span><span>{featured.level}</span><span><Clock3 size={14} /> {minutes(featured)} 分钟</span></div>
+        <Link className="button feature-button" to={'/read/' + featured.id}>开始阅读 <ArrowRight size={17} /></Link>
+      </div>
+      <Cover article={featured} className="featured-image" />
+    </section>
+    {last && latest && <Link className="recent" to={'/read/' + last.id}>
+      <BookOpen size={19} /><div><small>继续上次阅读</small><strong>{last.title}</strong></div>
+      <span>{latest.percent}%</span><ArrowRight size={17} />
+    </Link>}
+    <div className="collection-title"><h2>探索文章</h2><span>{filtered.length} 篇文章</span></div>
+    <div className="collection-filter">
+      <div className="filter-tabs" aria-label="分类筛选">{categories.map((item) =>
+        <button key={item} aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}</div>
+      <div className="filter-fields">
+        <label className="search"><Search size={17} /><input aria-label="搜索文章" placeholder="搜索标题" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <select aria-label="难度筛选" value={level} onChange={(e) => setLevel(e.target.value)}><option value="">全部难度</option>{levels.map((item) => <option key={item}>{item}</option>)}</select>
+        <select aria-label="阅读状态筛选" value={state} onChange={(e) => setState(e.target.value)}><option value="">阅读状态</option>{['未读', '阅读中', '已读'].map((item) => <option key={item}>{item}</option>)}</select>
+      </div>
+    </div>
+    {filtered.length ? <div className="article-grid">{filtered.map((article) => {
+      const reading = progressById.get(article.id)
+      return <article className="article-card" key={article.id}>
+        <Link className="card-cover" to={'/read/' + article.id} tabIndex={-1} aria-hidden="true"><Cover article={article} /><span>{article.level}</span></Link>
+        <div className="card-copy"><div className="card-meta"><span>{article.category} · {article.original ? '原创示例素材' : '本地导入'}</span><span><Clock3 size={13} /> {minutes(article)} 分钟</span></div>
+          <h3 lang="en"><Link to={'/read/' + article.id}>{article.title}</Link></h3><p>{article.summary}</p>
+          <div className="card-bottom"><span className={'reading-state ' + (reading?.completed ? 'done' : '')}><i />{status(reading)}</span>
+            {!article.original && <button className="icon-button compact" onClick={() => setRemoving(article)} aria-label={'删除 ' + article.title}><Trash2 size={16} /></button>}
+            <Link to={'/read/' + article.id} aria-label={'阅读 ' + article.title} className="card-arrow"><ArrowUpRight size={19} /></Link>
+          </div>
+        </div>
+      </article>
+    })}</div> : <Empty title="没有找到文章" detail="试试更换关键词、分类或难度。" />}
+    {importing && <ImportArticle close={() => setImporting(false)} />}
+    {removing && <Modal title="删除这篇文章？" onClose={() => !deleting && setRemoving(undefined)}>
+      <p>《{removing.title}》及其阅读进度、词条和笔记将从本地资料中删除。已记录的学习活动会保留。</p>
+      <div className="modal-actions"><button className="button secondary" disabled={deleting} onClick={() => setRemoving(undefined)}>取消</button>
+        <button className="button danger" disabled={deleting} onClick={async () => {
+          setDeleting(true)
+          try { await deleteArticle(removing); setRemoving(undefined); setCategory('全部'); notify('文章已删除') }
+          catch { notify('删除失败，请重试。', true) } finally { setDeleting(false) }
+        }}>确认删除</button></div>
+    </Modal>}
+  </main>
+}

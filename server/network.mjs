@@ -1,0 +1,84 @@
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+import { Agent, fetch } from 'undici'
+
+const timeout = 12_000
+export const importer = 'LinguaFlow'
+
+export function parsePublicUrl(input) {
+  let url
+  try { url = new URL(input) } catch { throw new Error('请输入完整的 HTTP(S) 网址。') }
+  const hostname = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port ||
+      /^(localhost|localhost\.localdomain)$/i.test(hostname) ||
+      (!ipaddr.isValid(hostname) && (!hostname.includes('.') || /\.(local|internal|localhost|test|invalid|onion|home|lan)$/i.test(hostname)))) {
+    throw new Error('仅支持使用标准端口的公开 HTTP(S) 网址。')
+  }
+  if (ipaddr.isValid(hostname) && !isPublicAddress(hostname)) throw new Error('该地址不属于公网。')
+  url.hash = ''
+  return url
+}
+
+export function isPublicAddress(address) {
+  if (!ipaddr.isValid(address)) return false
+  const parsed = ipaddr.parse(address)
+  if (parsed.kind() === 'ipv6') {
+    return parsed.range() === 'unicast' && parsed.match(ipaddr.parse('2000::'), 3)
+  }
+  return parsed.range() === 'unicast' && !parsed.match(ipaddr.parse('192.0.0.0'), 24)
+}
+
+export async function readLimited(response, limit) {
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel()
+    throw new Error('响应内容超出大小限制。')
+  }
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0
+  let output = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) throw new Error('响应内容超出大小限制。')
+      output += decoder.decode(value, { stream: true })
+    }
+    return output + decoder.decode()
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+export async function publicRequest(input, { accept, limit, signal = AbortSignal.timeout(timeout), ...init }) {
+  const url = parsePublicUrl(input)
+  const dispatcher = new Agent({
+    connect: {
+      lookup(hostname, options, callback) {
+        lookup(hostname, { all: true, verbatim: true }).then((addresses) => {
+          if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
+            callback(new Error('域名解析到了受限地址。'))
+            return
+          }
+          if (options.all) callback(null, addresses)
+          else callback(null, addresses[0].address, addresses[0].family)
+        }, callback)
+      },
+    },
+  })
+  try {
+    const response = await fetch(url, {
+      ...init, dispatcher, signal, redirect: 'manual',
+      headers: { accept, 'user-agent': importer + '/1.0', ...init.headers },
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return { status: response.status, headers: response.headers, body: '' }
+    }
+    return { status: response.status, headers: response.headers, body: await readLimited(response, limit) }
+  } finally {
+    await dispatcher.destroy()
+  }
+}
