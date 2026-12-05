@@ -4,7 +4,7 @@ LinguaFlow 是一个在本机运行的英文阅读与学习应用。阅读时可
 
 ![LinguaFlow 文章库](docs/screenshots/library.jpg)
 
-[阅读器截图](docs/screenshots/reader.jpg) · [3–5 分钟演示脚本](docs/DEMO.md) · [实测记录](docs/TEST_REPORT.md)
+[阅读器截图](docs/screenshots/reader.jpg) · [快速体验](docs/DEMO.md) · [测试记录](docs/TEST_REPORT.md)
 
 ## 启动
 
@@ -29,10 +29,11 @@ npm test
 
 | 类型 | 可用功能 |
 | --- | --- |
-| 基础 | 搜索文章标题，按分类、难度、阅读状态筛选，导入粘贴文本、UTF-8 `.txt` / `.md` 文件或公开 URL，继续上次阅读，手动调整难度与完成状态 |
-| 基础 | 划词查词、离线缓存与演示词条，收藏并管理生词，查看原句与来源，管理掌握度，查看本地打卡日历、连续天数和累计学习统计 |
-| 进阶 | 用户主动请求中文 AI 语境释义或长难句分析，四级记忆反馈与间隔重复复习，浏览器原生全文和选区朗读 |
-| 自增 | 高亮句子、编辑笔记、阅读学习小结、带预览与确认的 JSON 备份恢复 |
+| 文章库 | 按标题搜索，按分类、难度和状态筛选，从文本、UTF-8 `.txt` / `.md` 文件或公开 URL 导入文章 |
+| 阅读器 | 继续上次阅读，调整字体大小、行距和主题，划词查词、朗读、高亮和记笔记，查看本篇学习小结 |
+| 生词与复习 | 收藏生词并保留原句与来源，管理掌握度，使用四级记忆反馈进行间隔复习 |
+| 学习与数据 | 查看打卡日历、连续天数和累计统计，导出 JSON 备份并预览恢复 |
+| 可选 AI | 按需查看中文语境释义或长难句解析 |
 
 ## 使用
 
@@ -67,7 +68,7 @@ npm test
 | 类型与浏览器测试 | [TypeScript](https://github.com/microsoft/TypeScript) 5.9.3、[Playwright](https://github.com/microsoft/playwright) 1.65.1、[fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB) 6.2.8 | Apache-2.0 |
 | 类型定义 | [DefinitelyTyped](https://github.com/DefinitelyTyped/DefinitelyTyped) 的 Node 22.20.5、React 19.3.0、React DOM 19.3.0 | MIT |
 | 浏览器朗读 | [Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API) | 浏览器内置接口，系统语音由设备提供 |
-| 示例原文和演示词条 | LinguaFlow 原创，见 `src/examples.ts` | 随本项目提供，供竞赛演示 |
+| 示例原文和内置词条 | LinguaFlow 原创，见 `src/examples.ts` | 随本项目提供 |
 | 示例封面 | 用 OpenAI ImageGen 为本项目生成，见 `public/covers` | 按 [OpenAI 使用条款](https://openai.com/policies/terms-of-use/)使用生成输出 |
 
 在线词典使用 [FreeDictionaryAPI.com v1](https://freedictionaryapi.com/api/v1)，数据来自 [英文 Wiktionary](https://en.wiktionary.org/)，授权为 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。结果展示词条来源及许可。缓存保留来源字段，界面筛选并重排释义。再分发原数据或改编内容时应保留署名、来源和许可链接，说明改动，并依据协议以相同许可发布改编内容。
@@ -81,4 +82,4 @@ npm test
 
 ## AI 工具使用声明
 
-本项目使用 **OpenAI Codex** 根据计划书实现产品流程、前后端源码、原创示例文章和演示词条、测试和交付文档，并执行安装、构建和自动化验证。使用 **OpenAI ImageGen** 生成示例封面。已发生的审查与验证以 [测试报告](docs/TEST_REPORT.md) 的命令及结果为准。提交参赛前，开发者可依据演示脚本逐项复现，按实际情况追加人工审查、修改和验证记录。
+本项目使用 **OpenAI Codex** 协助实现应用、编写示例文章与测试，使用 **OpenAI ImageGen** 生成示例封面。
