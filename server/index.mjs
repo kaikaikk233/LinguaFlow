@@ -4,17 +4,15 @@ import { stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
 import { createApi } from './api.mjs'
-import { createDiscovery } from './discovery.mjs'
+import { createCatalog } from './catalog.mjs'
 
 const port = Number(process.env.PORT || 5173)
 const host = '127.0.0.1'
 const development = process.argv.includes('--dev')
-const discovery = createDiscovery({
-  onFailure: (publisher, error) => console.warn('外刊更新失败 [%s] %s', publisher, error.cause?.code ?? error.message),
-})
-const api = getRequestListener(createApi({ discovery }).fetch)
+const catalog = createCatalog({ file: process.env.LINGUAFLOW_CATALOG_FILE || resolve('.linguaflow', 'catalog.json') })
+const api = getRequestListener(createApi({ catalog }).fetch)
 const root = resolve('dist')
-const types = { '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg',
+const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.woff': 'font/woff' }
 let vite
@@ -52,8 +50,6 @@ if (development) {
 }
 server.listen(port, host, () => {
   console.log('LinguaFlow  http://' + host + ':' + server.address().port)
-  void discovery.update()
+  catalog.start()
 })
-const refresh = setInterval(() => void discovery.update(), 5 * 60_000)
-refresh.unref()
-server.once('close', () => clearInterval(refresh))
+server.once('close', () => catalog.stop())

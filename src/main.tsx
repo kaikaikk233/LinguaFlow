@@ -7,15 +7,20 @@ import '@fontsource-variable/newsreader'
 import './styles.css'
 import './study.css'
 import { Empty, WorkspaceProvider } from './ui'
+import { CatalogProvider } from './catalog-client'
 
 const Library = lazy(() => import('./library').then((module) => ({ default: module.Library })))
+const Home = lazy(() => import('./library').then((module) => ({ default: module.Home })))
+const Square = lazy(() => import('./library').then((module) => ({ default: module.Square })))
 const Reader = lazy(() => import('./reader').then((module) => ({ default: module.Reader })))
 const Words = lazy(() => import('./words').then((module) => ({ default: module.Words })))
 const Stats = lazy(() => import('./stats').then((module) => ({ default: module.Stats })))
 const Settings = lazy(() => import('./settings').then((module) => ({ default: module.Settings })))
 
 const navigation = [
-  ['/', '文章库'],
+  ['/', '首页'],
+  ['/discover', '文章广场'],
+  ['/library', '我的文库'],
   ['/words', '生词本'],
   ['/stats', '学习统计'],
   ['/settings', '设置'],
@@ -41,7 +46,9 @@ function Shell() {
     <div id="content" tabIndex={-1}>
       <Suspense fallback={<main className="page"><p className="muted" role="status">正在加载…</p></main>}>
         <Routes>
-          <Route path="/" element={<Library />} />
+          <Route path="/" element={<Home />} />
+          <Route path="/discover" element={<Square />} />
+          <Route path="/library" element={<Library />} />
           <Route path="/read/:id" element={<Reader />} />
           <Route path="/words" element={<Words />} />
           <Route path="/stats" element={<Stats />} />
@@ -54,4 +61,6 @@ function Shell() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<BrowserRouter><WorkspaceProvider><Shell /></WorkspaceProvider></BrowserRouter>)
+createRoot(document.getElementById('root')!).render(
+  <BrowserRouter><WorkspaceProvider><CatalogProvider><Shell /></CatalogProvider></WorkspaceProvider></BrowserRouter>,
+)

@@ -9,6 +9,6 @@ export default defineConfig({
   use: { baseURL, channel: process.env.PLAYWRIGHT_CHANNEL || undefined, trace: 'retain-on-failure' },
   webServer: {
     command: 'node server/index.mjs --dev', url: baseURL,
-    env: { PORT: port, AI_BASE_URL: '', AI_API_KEY: '', AI_MODEL: '' },
+    env: { PORT: port, AI_BASE_URL: '', AI_API_KEY: '', AI_MODEL: '', LINGUAFLOW_CATALOG_FILE: 'test-results/catalog.json' },
   },
 })

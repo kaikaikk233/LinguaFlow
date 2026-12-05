@@ -2,6 +2,7 @@ import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import robotsParser from 'robots-parser'
 import { importer, parsePublicUrl, publicRequest } from './network.mjs'
+import { chooseArticleImage, documentImages } from './article-images.mjs'
 
 function deniedByMetadata(document) {
   const directives = [...document.querySelectorAll('meta[name]')]
@@ -13,11 +14,12 @@ function deniedByMetadata(document) {
     Boolean(document.querySelector('meta[property="article:content_tier"][content="locked"], [data-paywall="true"]'))
 }
 
-export function extractArticle(html, url, inspect) {
+export function extractArticle(html, url, inspect, images = []) {
   const dom = new JSDOM(html, { url: String(url) })
   try {
     const { document } = dom.window
     if (deniedByMetadata(document)) throw new Error('网站限制使用此页面，或正文需要订阅。')
+    const image = chooseArticleImage([...images, ...documentImages(document)], url)
     const metadata = inspect?.(document)
     const date = document.querySelector('meta[property="article:published_time"], meta[name="date"], time[datetime]')
     const published = date?.getAttribute('content') ?? date?.getAttribute('datetime') ?? undefined
@@ -33,7 +35,7 @@ export function extractArticle(html, url, inspect) {
       .map((node) => node.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean)
     if (!paragraphs.length) paragraphs.push(...article.textContent.trim().split(/\n\s*\n/).filter(Boolean))
     if (paragraphs.length > 1500 || paragraphs.join(' ').length > 150000) throw new Error('网页正文过长，请分篇粘贴。')
-    return { ...metadata, title: (article.title ?? '未命名文章').trim().slice(0, 300) || '未命名文章', paragraphs,
+    return { ...metadata, ...image, title: (article.title ?? '未命名文章').trim().slice(0, 300) || '未命名文章', paragraphs,
       source: String(url), author: article.byline?.trim().slice(0, 200),
       published: (article.publishedTime ?? published)?.slice(0, 120) }
   } finally {
@@ -41,8 +43,8 @@ export function extractArticle(html, url, inspect) {
   }
 }
 
-export async function importArticle(input, request = publicRequest, { inspect, allow = () => true,
-  signal = AbortSignal.timeout(16_000) } = {}) {
+export async function fetchPublicDocument(input, request = publicRequest, { allow = () => true,
+  signal = AbortSignal.timeout(16_000), accept = 'text/html,application/xhtml+xml', limit = 1_500_000 } = {}) {
   let url = parsePublicUrl(input)
   for (let redirect = 0; redirect <= 3; redirect++) {
     if (!allow(url)) throw new Error('网页超出内容源的允许范围。')
@@ -52,20 +54,25 @@ export async function importArticle(input, request = publicRequest, { inspect, a
       throw new Error('网站的 robots.txt 禁止导入此路径。')
     }
     if (![200, 404, 410].includes(robots.status)) throw new Error('无法确认网站的导入规则。')
-    const page = await request(url, { limit: 1_500_000, signal, accept: 'text/html,application/xhtml+xml' })
+    const page = await request(url, { limit, signal, accept })
     if ([301, 302, 303, 307, 308].includes(page.status)) {
       const destination = page.headers.get('location')
       if (!destination) throw new Error('网页返回了异常重定向。')
       url = parsePublicUrl(new URL(destination, url))
       continue
     }
-    if (page.status !== 200 || !/^(text\/html|application\/xhtml\+xml)\b/i.test(page.headers.get('content-type') ?? '')) {
-      throw new Error('网页未返回可导入的 HTML 正文（HTTP ' + page.status + '）。')
-    }
     if (/\b(noindex|noarchive|nosnippet|none)\b/i.test(page.headers.get('x-robots-tag') ?? '')) {
       throw new Error('网站限制导入该页面。')
     }
-    return extractArticle(page.body, url, inspect)
+    return { ...page, url }
   }
   throw new Error('网页重定向次数过多。')
+}
+
+export async function importArticle(input, request = publicRequest, { inspect, images, ...options } = {}) {
+  const page = await fetchPublicDocument(input, request, options)
+  if (page.status !== 200 || !/^(text\/html|application\/xhtml\+xml)\b/i.test(page.headers.get('content-type') ?? '')) {
+    throw new Error('网页未返回可导入的 HTML 正文（HTTP ' + page.status + '）。')
+  }
+  return extractArticle(page.body, page.url, inspect, images)
 }

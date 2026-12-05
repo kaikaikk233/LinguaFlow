@@ -60,6 +60,4 @@ const excerpts = [
   }
 ]
 
-export const offlineClassics = excerpts.map((excerpt, index) => ({
-  ...asExternalArticle(excerpt), cover: [3, 1, 2][index],
-}))
+export const offlineClassics = excerpts.map((excerpt) => asExternalArticle(excerpt))

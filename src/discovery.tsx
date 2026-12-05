@@ -1,86 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Bookmark, FileText, RefreshCw, Shuffle } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ArrowUpRight, Bookmark } from 'lucide-react'
 import { Link } from 'react-router'
-import { db, levels, openExternalArticle, publisherIds, useLocal, type Article, type FeedCache } from './data'
-import { displayDate, externalMedia, publisherInfo, readingMinutes, sourceName, syncDiscovery } from './external-content'
+import { db, openExternalArticle, type Article } from './data'
+import { asExternalArticle, displayDate, readingMinutes, sourceName, type FeedEntry } from './external-content'
+import { ArticleArt } from './article-art'
 import { offlineClassics } from './classics'
-import type { RankedArticle } from './recommendations'
-import { Empty, useWorkspace } from './ui'
-
-export function useDiscovery() {
-  const cached = useLocal(() => db.feeds.toArray(), [], undefined as FeedCache[] | undefined)
-  const [lastSync, setLastSync] = useState<FeedCache[]>()
-  const active = useRef<AbortController | null>(null)
-  const [refreshing, setRefreshing] = useState(true)
-  const [finished, setFinished] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [manualFailed, setManualFailed] = useState(false)
-  const refresh = useCallback((force = false) => {
-    if (active.current) return
-    const controller = new AbortController()
-    active.current = controller
-    setRefreshing(true)
-    setManualFailed(false)
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-    const report = (failed: boolean) => {
-      setFailed(failed)
-      setManualFailed(force && failed)
-    }
-    void syncDiscovery(force, signal).then(async (sources) => {
-      const feeds = await db.feeds.toArray()
-      if (controller.signal.aborted) return
-      setLastSync(feeds)
-      report(!sources.some((item) => item.status === 'ready'))
-    }).catch(() => {
-      if (!controller.signal.aborted) report(true)
-    }).finally(() => {
-      if (controller.signal.aborted) return
-      active.current = null
-      setFinished(true)
-      setRefreshing(false)
-    })
-  }, [])
-
-  useEffect(() => {
-    const refreshOnline = () => refresh()
-    refresh()
-    const interval = window.setInterval(refreshOnline, 5 * 60_000)
-    window.addEventListener('online', refreshOnline)
-    return () => {
-      active.current?.abort()
-      active.current = null
-      window.clearInterval(interval)
-      window.removeEventListener('online', refreshOnline)
-    }
-  }, [refresh])
-
-  return { feeds: lastSync ?? cached, finished, refreshing, failed, manualFailed, refresh }
-}
+import { request, useWorkspace } from './ui'
 
 export async function findExternalArticle(id: string, signal: AbortSignal) {
-  const readCache = async () => {
-    const [sources, edition] = await Promise.all([db.feeds.toArray(), db.editions.get('daily')])
-    return sources.flatMap((item) => item.articles).find((item) => item.id === id) ??
-      (edition?.article.id === id ? edition.article : undefined) ?? offlineClassics.find((item) => item.id === id)
-  }
-  const cached = await readCache()
+  const [article, edition] = await Promise.all([db.catalog.get(id), db.editions.get('daily')])
+  const cached = article ?? (edition?.article.id === id ? edition.article : undefined) ?? offlineClassics.find((item) => item.id === id)
   if (cached) return cached
-  try { await syncDiscovery(false, AbortSignal.any([signal, AbortSignal.timeout(15_000)])) }
-  catch { return undefined }
-  return readCache()
-}
-
-export function ArticleCover({ article, lazy = false }: { article: Article; lazy?: boolean }) {
-  const image = externalMedia(article, 'image')
-  const [broken, setBroken] = useState<string>()
-  const [loaded, setLoaded] = useState<string>()
-  const fallback = '/covers/' + article.cover + '.jpg'
-  if (!article.external && !article.original) return <div className="cover imported-cover"><FileText strokeWidth={1} size={46} /></div>
-  if (image && broken !== image) return <span className="cover publisher-cover" style={{ backgroundImage: 'url(' + fallback + ')' }}>
-    <img src={image} alt="" loading={lazy ? 'lazy' : 'eager'} referrerPolicy="no-referrer" data-loaded={loaded === image}
-      onLoad={() => setLoaded(image)} onError={() => setBroken(image)} />
-  </span>
-  return <img className="cover" src={fallback} alt="" loading={lazy ? 'lazy' : 'eager'} />
+  try {
+    const remote = await request<FeedEntry>('/api/discover/article/' + encodeURIComponent(id), undefined,
+      AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
+    return asExternalArticle(remote)
+  } catch { return undefined }
 }
 
 export function ArticleBookmark({ article, saved, compact = false }: { article: Article; saved: boolean; compact?: boolean }) {
@@ -94,7 +29,7 @@ export function ArticleBookmark({ article, saved, compact = false }: { article: 
       setBusy(true)
       try {
         await openExternalArticle(article, !saved)
-        notify(saved ? '已从我的文库移除，学习记录已保留。' : '已收藏到我的文库')
+        notify(saved ? '已取消收藏，学习记录已保留。' : '已收藏到我的文库')
       } catch { notify('收藏状态未能保存，请重试。', true) }
       finally { setBusy(false) }
     }}>
@@ -102,67 +37,27 @@ export function ArticleBookmark({ article, saved, compact = false }: { article: 
   </button>
 }
 
-const batchSize = 3
-type DiscoveryState = ReturnType<typeof useDiscovery>
-
-export function Discovery({ ranked, saved, state }: {
-  ranked: RankedArticle[]; saved: Set<string>; state: DiscoveryState
+export function ArticleCard({ article, saved = false, matches = [], state, tools }: {
+  article: Article; saved?: boolean; matches?: string[]; state?: string; tools?: ReactNode
 }) {
-  const [source, setSource] = useState('')
-  const [topic, setTopic] = useState('')
-  const [level, setLevel] = useState('')
-  const [batch, setBatch] = useState(0)
-  const categories = [...new Set(ranked.map(({ article }) => article.category))]
-  const filtered = ranked.filter(({ article }) => (!source || article.external?.publisher === source) &&
-    (!topic || article.category === topic) && (!level || article.level === level))
-  const batches = Math.ceil(filtered.length / batchSize)
-  const index = batch % Math.max(1, batches)
-  const stories = filtered.slice(index * batchSize, index * batchSize + batchSize)
-
-  return <section className="article-collection external-discovery" aria-labelledby="discover-title">
-    <div className="collection-title">
-      <h2 id="discover-title">外刊发现</h2>
-      <div className="discover-actions">
-        <button className="text-button" disabled={batches < 2} onClick={() => setBatch(index + 1)}><Shuffle size={15} />换一批</button>
-        <button className="text-button" disabled={state.refreshing} onClick={() => state.refresh(true)}><RefreshCw size={15} />{state.refreshing ? '正在查找…' : '刷新外刊'}</button>
+  const published = displayDate(article.published)
+  const link = '/read/' + article.id
+  return <article className="article-card">
+    <ArticleArt article={article} className="card-cover" to={link} lazy />
+    <div className="card-copy">
+      <div className="card-meta"><span>{sourceName(article)} · {article.category}</span>
+        <span>{article.level} · {readingMinutes(article)} 分钟</span></div>
+      <h3 lang="en"><Link to={link}>{article.title}</Link></h3>
+      <p>{article.summary}</p>
+      <div className="card-bottom discover-card-bottom">
+        {state ? <span className="reading-state" data-state={state}>{state}</span> :
+          <span className="discover-date">{published && <time dateTime={published}>{published}</time>}
+            {article.external?.excerpt && <span>原著节选</span>}
+            {matches.length > 0 && <span className="word-match" title={matches.join('、')}>复习 {matches.length} 个生词</span>}</span>}
+        {tools}
+        {article.external && <ArticleBookmark article={article} saved={saved} compact />}
+        <Link to={link} className="card-arrow" aria-label={'阅读 ' + article.title}><ArrowUpRight size={19} /></Link>
       </div>
     </div>
-    <div className="collection-filter discover-filters">
-      <div className="filter-fields">
-        <select aria-label="外刊来源" value={source} onChange={(event) => { setSource(event.target.value); setBatch(0) }}>
-          <option value="">全部来源</option>{publisherIds.map((name) => <option key={name} value={name}>{publisherInfo[name].name}</option>)}
-        </select>
-        <select aria-label="外刊主题" value={topic} onChange={(event) => { setTopic(event.target.value); setBatch(0) }}>
-          <option value="">全部主题</option>{categories.map((name) => <option key={name}>{name}</option>)}
-        </select>
-        <select aria-label="外刊难度" value={level} onChange={(event) => { setLevel(event.target.value); setBatch(0) }}>
-          <option value="">全部难度</option>{levels.map((name) => <option key={name}>{name}</option>)}
-        </select>
-      </div>
-      {state.manualFailed && ranked.length > 0 && <p className="muted small" role="status">暂时无法刷新，请稍后再试。</p>}
-    </div>
-    {stories.length ? <div className="article-grid">{stories.map(({ article, matches }) => {
-      const published = displayDate(article.published)
-      const link = '/read/' + article.id
-      return <article className="article-card" key={article.id}>
-        <Link className="card-cover" to={link} tabIndex={-1} aria-label={'封面 · ' + article.title}><ArticleCover article={article} lazy /></Link>
-        <div className="card-copy">
-          <div className="card-meta"><span>{sourceName(article)} · {article.category}</span>
-            <span>{article.level} · {readingMinutes(article)} 分钟</span></div>
-          <h3 lang="en"><Link to={link}>{article.title}</Link></h3>
-          <p lang="en">{article.summary}</p>
-          <div className="card-bottom discover-card-bottom">
-            <span className="discover-date">{published ? <time dateTime={published}>{published}</time> : null}
-              {article.external?.excerpt && <span>原著节选</span>}
-              {matches.length > 0 && <span className="word-match" title={matches.join('、')}>复习 {matches.length} 个生词</span>}</span>
-            <ArticleBookmark article={article} saved={saved.has(article.id)} compact />
-            <Link to={link} className="card-arrow" aria-label={'阅读 ' + article.title}><ArrowUpRight size={19} /></Link>
-          </div>
-        </div>
-      </article>
-    })}</div> : ranked.length ? <Empty title="没有符合条件的文章" detail="试试更换筛选条件。" />
-      : state.refreshing ? <p className="muted small" role="status">正在找新文章…</p>
-        : state.failed ? <Empty title="暂时无法加载外刊" detail="可以稍后刷新，或先到我的文库阅读。" />
-          : <Empty title="暂时没有新文章" detail="晚些时候再来看看。" />}
-  </section>
+  </article>
 }

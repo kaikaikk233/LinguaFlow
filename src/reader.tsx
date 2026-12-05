@@ -3,8 +3,9 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookA, Bookmark, Check
 import { Link, useParams, useSearchParams } from 'react-router'
 import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, openExternalArticle, saveProgress, useLocal, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
 import { examples } from './examples'
-import { ArticleBookmark, ArticleCover, findExternalArticle } from './discovery'
-import { displayDate, externalMedia, publisherInfo, sourceName } from './external-content'
+import { ArticleBookmark, findExternalArticle } from './discovery'
+import { ArticleArt } from './article-art'
+import { displayDate, externalAudio, publisherInfo, sourceName } from './external-content'
 import { Empty, Modal, ReaderPreferences, request, useWorkspace, type AiMode, type AiResult } from './ui'
 import { lookupDictionary, readSelection, useSpeech, type Selection } from './reader-tools'
 import { SelectionMenu } from './selection-menu'
@@ -156,7 +157,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const speech = useSpeech(preferences)
   const difficulty = useMemo(() => estimateDifficulty(article.paragraphs), [article.paragraphs])
   const hasAi = Boolean(workspace.config || workspace.serverAi)
-  const audioUrl = externalMedia(article, 'audio')
+  const audioUrl = externalAudio(article)
   const publisher = article.external && publisherInfo[article.external.publisher]
   const activeSelection = lookup ?? selection
   const term = activeSelection ? normalizeTerm(activeSelection.quote) : ''
@@ -353,7 +354,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
 
   return <>
     <div className="reader-toolbar" ref={toolbar}><div className="reader-toolbar-inner">
-      <Link className="back-link" to="/"><ArrowLeft size={17} />文章库</Link>
+      <Link className="back-link" to="/"><ArrowLeft size={17} />首页</Link>
       <div className="reader-progress"><span>阅读进度</span><progress max={100} value={progress.completed ? 100 : progress.percent} aria-label="阅读进度" />
         <strong>{progress.completed ? 100 : progress.percent}%</strong></div>
       <div className="reader-actions">
@@ -414,8 +415,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
               {article.published && <span> · {displayDate(article.published)}</span>}
             </p>
             <p><a href={publisher.licenseUrl} target="_blank" rel="noreferrer">{publisher.license}</a>
-              {article.external?.excerpt ? ' · 原著节选，排版已调整' : ' · 文字版，已调整排版并省略部分内容'}
-              {externalMedia(article, 'image') ? ' · 原图来源 NASA' : ''}</p>
+              {article.external?.excerpt ? ' · 原著节选，排版已调整' : ' · 已调整排版并省略部分内容'}</p>
             {article.external?.publisher === 'gutenberg' && <p className="classic-notice" lang="en">
               This eBook is for the use of anyone anywhere in the United States and most other parts of the world at no cost and with almost no restrictions whatsoever.
               You may copy it, give it away or re-use it under the terms of the <a href={publisher.licenseUrl} target="_blank" rel="noreferrer">Project Gutenberg License</a>
@@ -424,7 +424,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
             <ArticleBookmark article={article} saved={Boolean(article.external?.saved)} />
           </div>}
         </header>
-        {(article.original || article.external) && <div className="reader-cover"><ArticleCover article={article} /></div>}
+        <ArticleArt article={article} className="reader-cover" />
         {audioUrl && <div className="publisher-audio"><span>VOA 原声</span>
           <audio ref={originalAudio} controls preload="none" src={audioUrl} aria-label="VOA 原声" onPlay={speech.stop} /></div>}
         <p className="selection-hint"><Highlighter size={14} />划选英文可查词、朗读或记笔记。</p>
@@ -508,7 +508,7 @@ export function Reader() {
   const current = (article?.id === id ? article : undefined) ?? loaded.snapshot
   if (!current) return <main className="page"><Empty title="暂时无法打开文章" detail={loaded.failed
     ? '读取或保存本地正文失败，请重试。'
-    : id.startsWith('external-') ? '这篇外刊目前不在可用目录中。可以返回外刊发现查看其他文章。' : '这篇文章可能已从本地删除。'}
-    link={['/', '返回文章库']} /></main>
+    : id.startsWith('external-') ? '这篇外刊目前不在可用目录中。可以到文章广场查看其他文章。' : '这篇文章可能已从本地删除。'}
+    link={id.startsWith('external-') ? ['/discover', '浏览文章广场'] : ['/library', '返回我的文库']} /></main>
   return <ReaderContent key={id} article={current} initial={loaded.progress} at={paragraph !== null && paragraph < current.paragraphs.length ? paragraph : null} />
 }

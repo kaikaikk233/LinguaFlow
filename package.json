@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "node --env-file-if-exists=.env server/index.mjs --dev",
     "build": "tsc --noEmit && vite build",
@@ -18,10 +20,12 @@
     "@hono/node-server": "^1.19.0",
     "@mozilla/readability": "^0.6.0",
     "dexie": "^4.2.1",
+    "fflate": "^0.8.3",
     "hono": "^4.12.0",
     "ipaddr.js": "^2.3.0",
     "jsdom": "^26.1.0",
     "lucide-react": "^0.577.0",
+    "pdfjs-dist": "^5.7.284",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router": "^7.13.0",

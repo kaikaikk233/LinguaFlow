@@ -49,15 +49,16 @@ export function rankArticles(candidates: Article[], history: Article[], progress
 
   // Avoid filling one batch with a single publisher or topic when alternatives exist.
   const diversified: RankedArticle[] = []
-  while (ranked.length) {
+  while (ranked.length && diversified.length < 42) {
     const recentPicks = diversified.slice(-3)
     const adjusted = (item: RankedArticle) => item.score - recentPicks.reduce((total, previous) => total +
       (previous.article.category === item.article.category ? 1.6 : 0) +
+      (previous.article.level === item.article.level ? 0.65 : 0) +
       (previous.article.external?.publisher === item.article.external?.publisher ? 2.2 : 0), 0)
     const best = ranked.reduce((index, item, i) => adjusted(item) > adjusted(ranked[index]) ? i : index, 0)
     diversified.push(ranked.splice(best, 1)[0])
   }
-  return diversified
+  return [...diversified, ...ranked]
 }
 
 export function chooseFeatured(ranked: RankedArticle[], progress: Progress[], previous?: DailyEdition, next = false) {
@@ -70,7 +71,9 @@ export function chooseFeatured(ranked: RankedArticle[], progress: Progress[], pr
   const unread = eligible.filter(({ article }) => !completed.has(article.id))
   const pool = [unseenExternal, unreadExternal, unread, eligible].find((group) => group.length)
   if (!pool) return undefined
-  return (pool.find(({ article }) => article.id !== previous?.article.id) ?? pool[0]).article
+  const recentlySeen = new Set([...previous?.recent ?? [], ...previous?.shown ?? []])
+  return (pool.find(({ article }) => !recentlySeen.has(article.id)) ??
+    pool.find(({ article }) => article.id !== previous?.article.id) ?? pool[0]).article
 }
 
 export function setDailyEdition(day: string, ranked: RankedArticle[], progress: Progress[], nextFrom?: string, database = db) {
@@ -80,7 +83,8 @@ export function setDailyEdition(day: string, ranked: RankedArticle[], progress: 
     const next = Boolean(nextFrom && current?.day === day)
     const article = chooseFeatured(ranked, progress, current, next)
     if (!article) return current
-    const edition: DailyEdition = { id: 'daily', day, article, shown: [...(next ? current?.shown ?? [] : []), article.id] }
+    const recent = [...new Set([...(current?.recent ?? []), ...(next ? [] : current?.shown ?? [])])].slice(-20)
+    const edition: DailyEdition = { id: 'daily', day, article, recent, shown: [...(next ? current?.shown ?? [] : []), article.id] }
     await database.editions.put(edition)
     return edition
   })

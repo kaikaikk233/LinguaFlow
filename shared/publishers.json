@@ -1,0 +1,47 @@
+{
+  "voa": {
+    "name": "VOA Learning English",
+    "license": "VOA 原创内容使用条款",
+    "licenseUrl": "https://learningenglish.voanews.com/p/5374.html",
+    "routes": { "learningenglish.voanews.com": "^/(?:robots\\.txt|api/[a-z_-]+|a/[\\w/%-]*\\d+\\.html)$" }
+  },
+  "global-voices": {
+    "name": "Global Voices",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "routes": { "globalvoices.org": "^/(?:feed/(?:\\?paged=[1-9]\\d?)?|robots\\.txt|\\d{4}/\\d{2}/\\d{2}/[\\w%/-]+/)$" }
+  },
+  "nasa": {
+    "name": "NASA",
+    "license": "NASA 内容使用指南",
+    "licenseUrl": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+    "routes": { "www.nasa.gov": "^/(?:feed/(?:\\?paged=[1-9]\\d?)?|robots\\.txt|(?:news-release|technology)/[\\w/-]+/)$" }
+  },
+  "gutenberg": {
+    "name": "Project Gutenberg",
+    "license": "Project Gutenberg License",
+    "licenseUrl": "https://www.gutenberg.org/policy/license",
+    "routes": {
+      "gutendex.com": "^/books/\\?languages=en(?:&page=[1-9]\\d?)?$",
+      "mirror.cs.odu.edu": "^/gutenberg-epub/([1-9]\\d{0,5})/pg\\1\\.txt$"
+    }
+  },
+  "owid": {
+    "name": "Our World in Data",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://ourworldindata.org/faqs#can-i-reuse-your-charts-data-and-writing",
+    "routes": { "ourworldindata.org": "^/(?:robots\\.txt|atom\\.xml|sitemap\\.xml|[a-z0-9-]+)$" }
+  },
+  "noaa": {
+    "name": "NOAA Ocean Service",
+    "license": "NOAA 内容使用说明",
+    "licenseUrl": "https://oceanservice.noaa.gov/about/faq.html",
+    "routes": { "oceanservice.noaa.gov": "^/(?:robots\\.txt|facts/|facts/[\\w-]+\\.html|facts/[\\w/-]+\\.json)$" }
+  },
+  "earth-observatory": {
+    "name": "NASA Earth Observatory",
+    "license": "Earth Observatory 使用说明",
+    "licenseUrl": "https://earthobservatory.nasa.gov/image-use-policy",
+    "routes": { "science.nasa.gov": "^/(?:robots\\.txt|feed/\\?science_org=(?:19791%2C22453|22414%2C19791)(?:&paged=[1-9]\\d?)?|earth/earth-observatory/[\\w/-]+/)$" }
+  }
+}

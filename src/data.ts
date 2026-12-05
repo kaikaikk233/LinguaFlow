@@ -2,6 +2,7 @@ import Dexie, { liveQuery, type EntityTable } from 'dexie'
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { examples } from './examples'
+import publisherInfo from '../shared/publishers.json'
 
 export const levels = ['初级', '中级', '高级'] as const
 export const mastery = ['未掌握', '学习中', '已掌握'] as const
@@ -13,8 +14,8 @@ const nonempty = (max: number) => text(max).min(1)
 const timestamp = z.number().int().min(0).max(8.64e15)
 const sourceUrl = z.url({ protocol: /^https?$/ }).max(2048)
 const id = nonempty(200)
-export const publisherIds = ['voa', 'global-voices', 'nasa', 'gutenberg'] as const
-export type PublisherId = typeof publisherIds[number]
+export type PublisherId = keyof typeof publisherInfo
+export const publisherIds = Object.keys(publisherInfo) as PublisherId[]
 const externalSchema = z.object({
   publisher: z.enum(publisherIds), excerpt: z.boolean().optional(), saved: z.boolean().optional(),
   image: sourceUrl.optional(), audio: sourceUrl.optional(),
@@ -22,7 +23,8 @@ const externalSchema = z.object({
 const articleSchema = z.object({
   id, title: nonempty(300), paragraphs: z.array(nonempty(150000)).min(1).max(1500),
   category: nonempty(60), level: z.enum(levels), summary: text(500), original: z.boolean(),
-  cover: z.number().int().min(0).max(4), source: sourceUrl.optional(), author: text(200).optional(),
+  cover: z.number().int().min(0).max(4).optional(), source: sourceUrl.optional(), author: text(200).optional(),
+  image: sourceUrl.optional(), imageAlt: text(300).optional(), imageCredit: text(300).optional(),
   published: text(120).optional(), created: timestamp, external: externalSchema.optional(),
 })
 const progressSchema = z.object({
@@ -48,6 +50,7 @@ const preferencesSchema = z.object({
   width: z.number().int().min(500).max(850), theme: z.enum(themes), speed: z.number().min(0.5).max(1.75),
   voice: text(300),
 })
+const subscriptionSchema = z.object({ id, url: sourceUrl, title: nonempty(300), created: timestamp })
 
 export type Article = z.infer<typeof articleSchema>
 export type Progress = z.infer<typeof progressSchema>
@@ -59,7 +62,8 @@ export type Rating = typeof ratings[number]
 export type Definition = { pos: string; definition: string; translations: string[] }
 export type Dictionary = { word: string; ipa?: string; definitions: Definition[]; source?: string; offline?: boolean }
 export type FeedCache = { publisher: PublisherId; articles: Article[]; synced: number }
-export type DailyEdition = { id: 'daily'; day: string; article: Article; shown: string[] }
+export type Subscription = z.infer<typeof subscriptionSchema>
+export type DailyEdition = { id: 'daily'; day: string; article: Article; shown: string[]; recent?: string[] }
 
 export const defaults: Preferences = {
   id: 'reader', fontSize: 21, lineHeight: 1.8, width: 690, theme: 'light', speed: 1, voice: '',
@@ -76,12 +80,20 @@ export function createDatabase(name = 'LinguaFlow') {
     dictionary: EntityTable<Dictionary & { cachedAt: number }, 'word'>
     feeds: EntityTable<FeedCache, 'publisher'>
     editions: EntityTable<DailyEdition, 'id'>
+    catalog: EntityTable<Article, 'id'>
+    catalogSync: EntityTable<{ id: 'catalog'; cursor: string }, 'id'>
+    subscriptions: EntityTable<Subscription, 'id'>
   }
   database.version(1).stores({
     articles: 'id', progress: 'articleId,lastRead', words: 'id,articleId,due',
     notes: 'id,articleId', events: 'id,at,type', preferences: 'id', dictionary: 'word',
   })
   database.version(2).stores({ feeds: 'publisher', editions: 'id' })
+  database.version(3).stores({ catalog: 'id', catalogSync: 'id', subscriptions: 'id' }).upgrade(async (transaction) => {
+    const feeds: FeedCache[] = await transaction.table('feeds').toArray()
+    const articles = feeds.flatMap((feed) => feed.articles)
+    if (articles.length) await transaction.table('catalog').bulkPut(articles)
+  })
   return database
 }
 
@@ -235,6 +247,7 @@ const backupSchema = z.object({
   articles: z.array(articleSchema).max(10000), progress: z.array(progressSchema).max(10000),
   words: z.array(wordSchema).max(50000), notes: z.array(noteSchema).max(50000),
   events: z.array(eventSchema).max(100000), preferences: z.array(preferencesSchema).max(1),
+  subscriptions: z.array(subscriptionSchema).max(100).optional(),
 })
 export type Backup = z.infer<typeof backupSchema>
 
@@ -247,7 +260,7 @@ export function parseBackup(input: string) {
   const data = result.data
   const sampleIds = new Set(examples.map((article) => article.id))
   const articles = new Map(allArticles(data.articles).map((article) => [article.id, article]))
-  const collections = [data.articles, data.words, data.notes, data.events]
+  const collections = [data.articles, data.words, data.notes, data.events, data.subscriptions ?? []]
   if (collections.some((items) => new Set(items.map((item) => item.id)).size !== items.length) ||
       new Set(data.progress.map((item) => item.articleId)).size !== data.progress.length ||
       data.articles.some((article) => sampleIds.has(article.id) !== article.original) ||
@@ -262,19 +275,22 @@ export function parseBackup(input: string) {
 }
 
 export function exportBackup(database = db): Promise<Backup> {
-  const { articles, progress, words, notes, events, preferences } = database
-  return database.transaction('r', [articles, progress, words, notes, events, preferences], async () => ({
+  const { articles, progress, words, notes, events, preferences, subscriptions } = database
+  return database.transaction('r', [articles, progress, words, notes, events, preferences, subscriptions], async () => ({
     format: 'linguaflow', version: 1, exported: Date.now(),
     articles: await articles.toArray(), progress: await progress.toArray(), words: await words.toArray(),
     notes: await notes.toArray(), events: await events.toArray(), preferences: await preferences.toArray(),
+    subscriptions: await subscriptions.toArray(),
   }))
 }
 
 export function restoreBackup(data: Backup, database = db) {
-  const { articles, progress, words, notes, events, preferences, editions } = database
-  return database.transaction('rw', [articles, progress, words, notes, events, preferences, editions], async () => {
-    await Promise.all([articles.clear(), progress.clear(), words.clear(), notes.clear(), events.clear(), preferences.clear(), editions.clear()])
+  const { articles, progress, words, notes, events, preferences, editions, subscriptions } = database
+  return database.transaction('rw', [articles, progress, words, notes, events, preferences, editions, subscriptions], async () => {
+    await Promise.all([articles.clear(), progress.clear(), words.clear(), notes.clear(), events.clear(), preferences.clear(), editions.clear(),
+      ...(data.subscriptions ? [subscriptions.clear()] : [])])
     await Promise.all([articles.bulkPut(data.articles), progress.bulkPut(data.progress), words.bulkPut(data.words),
-      notes.bulkPut(data.notes), events.bulkPut(data.events), preferences.bulkPut(data.preferences)])
+      notes.bulkPut(data.notes), events.bulkPut(data.events), preferences.bulkPut(data.preferences),
+      ...(data.subscriptions ? [subscriptions.bulkPut(data.subscriptions)] : [])])
   })
 }

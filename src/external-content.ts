@@ -1,12 +1,8 @@
 import { db, estimateDifficulty, publisherIds, wordCount, type Article, type PublisherId } from './data'
-import { request } from './ui'
+import ipaddr from 'ipaddr.js'
+import publisherInfo from '../shared/publishers.json'
 
-export const publisherInfo = {
-  voa: { name: 'VOA Learning English', license: 'VOA 原创内容使用条款', licenseUrl: 'https://learningenglish.voanews.com/p/5374.html' },
-  'global-voices': { name: 'Global Voices', license: 'CC BY 3.0', licenseUrl: 'https://creativecommons.org/licenses/by/3.0/' },
-  nasa: { name: 'NASA', license: 'NASA 内容使用指南', licenseUrl: 'https://www.nasa.gov/nasa-brand-center/images-and-media/' },
-  gutenberg: { name: 'Project Gutenberg', license: 'Project Gutenberg License', licenseUrl: 'https://www.gutenberg.org/policy/license' },
-} satisfies Record<PublisherId, { name: string; license: string; licenseUrl: string }>
+export { publisherInfo }
 
 export function sourceName(article: Article) {
   if (article.external) return publisherInfo[article.external.publisher].name
@@ -24,45 +20,82 @@ export function displayDate(published?: string) {
   return published && /^\d{4}-\d{2}-\d{2}/.test(published) ? published.slice(0, 10) : published
 }
 
-export function externalMedia(article: Article, kind: 'image' | 'audio') {
-  const raw = article.external?.[kind]
+export function articleImageUrl(article: Article) {
+  if (article.original && article.cover !== undefined) return '/covers/' + article.cover + '.jpg'
+  const raw = article.image ?? article.external?.image
+  if (!raw) return undefined
+  try {
+    const url = new URL(raw)
+    const host = url.hostname.replace(/\.$/, '')
+    if (url.protocol === 'https:' && !url.port && !url.username && !url.password && host.includes('.') &&
+        !ipaddr.isValid(host) && !/\.(local|internal|localhost|test|invalid|onion|home|lan)$/i.test(host)) return url.href
+  } catch { /* Ignore malformed image links in older data. */ }
+  return undefined
+}
+
+export function externalAudio(article: Article) {
+  const raw = article.external?.audio
   if (!raw) return undefined
   try {
     const url = new URL(raw)
     if (url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash) return undefined
-    if (kind === 'image' && article.external?.publisher === 'nasa' && url.hostname === 'www.nasa.gov' &&
-        /^\/wp-content\/uploads\/[\w./%-]+\.(?:jpe?g|png|webp)$/i.test(url.pathname) &&
-        !/(?:logotype|logo|insignia|meatball|nasa[-_ ]*worm|nasa[-_ ]*emblem)/i.test(decodeURIComponent(url.pathname))) return url.href
-    if (kind === 'audio' && article.external?.publisher === 'voa' && url.hostname === 'voa-audio.voanews.eu' &&
+    if (article.external?.publisher === 'voa' && url.hostname === 'voa-audio.voanews.eu' &&
         /^\/vle\/[\w/-]+\.mp3$/i.test(url.pathname)) return url.href
   } catch { /* Ignore malformed media links. */ }
   return undefined
 }
 
-const coverByTopic: Record<string, number> = { 城市: 0, 社会: 0, 生活: 1, 自然: 2, 文化: 3, 文学: 3, 科学: 4, 语言: 1 }
-type FeedEntry = Pick<Article, 'id' | 'title' | 'paragraphs' | 'summary' | 'category' | 'source' | 'author' | 'published'> &
-  { publisher: PublisherId; excerpt?: boolean; image?: string; audio?: string }
+export type FeedEntry = Pick<Article, 'id' | 'title' | 'paragraphs' | 'summary' | 'category' | 'source' | 'author' | 'published' |
+  'image' | 'imageAlt' | 'imageCredit'> & { publisher: PublisherId; excerpt?: boolean; audio?: string; collected?: number }
 type FeedSource = {
-  publisher: PublisherId; articles: FeedEntry[]; synced: number; status: 'ready' | 'stale' | 'unavailable'
+  publisher: PublisherId; articles: FeedEntry[]; synced: number; status: 'ready' | 'stale' | 'unavailable' | 'pending'
+}
+export type CatalogStatus = { sources: FeedSource[]; cursor?: string; ids?: string[]; more?: boolean;
+  total?: number; updated?: number; filling?: boolean; updating?: boolean }
+
+export function asExternalArticle({ publisher, excerpt, audio, collected, ...entry }: FeedEntry, created = 0): Article {
+  return { ...entry, created: collected ?? created, level: estimateDifficulty(entry.paragraphs).level, original: false,
+    external: { publisher, excerpt, audio } }
 }
 
-export function asExternalArticle({ publisher, excerpt, image, audio, ...entry }: FeedEntry, created = 0): Article {
-  return { ...entry, created, level: estimateDifficulty(entry.paragraphs).level, original: false,
-    cover: coverByTopic[entry.category] ?? 0, external: { publisher, excerpt, image, audio } }
+export function refreshedArticleImage(article: Article, refreshed?: Article): Article {
+  if (!refreshed?.image) return article
+  return { ...article, image: refreshed.image, imageAlt: refreshed.imageAlt, imageCredit: refreshed.imageCredit }
 }
 
 export async function syncDiscovery(force: boolean, signal: AbortSignal) {
-  const { sources } = await request<{ sources: FeedSource[] }>('/api/discover' + (force ? '/refresh' : ''), force ? {} : undefined, signal)
-  if (!Array.isArray(sources)) throw new Error('无法读取外刊目录。')
-  await db.transaction('rw', db.feeds, async () => {
-    for (const source of sources) {
-      if (!publisherIds.includes(source.publisher) || !source.synced || !Array.isArray(source.articles)) continue
-      const previous = await db.feeds.get(source.publisher)
-      if (previous && previous.synced >= source.synced) continue
-      const articles = source.articles.filter((item) => item.publisher === source.publisher)
-        .map((article) => asExternalArticle(article, source.synced))
-      await db.feeds.put({ publisher: source.publisher, articles, synced: source.synced })
-    }
-  })
-  return sources
+  let catalog: CatalogStatus | undefined
+  for (let batch = 0; batch < 3; batch++) {
+    const cursor = (await db.catalogSync.get('catalog'))?.cursor
+    const manual = force && batch === 0
+    const response = await fetch('/api/discover' + (manual ? '/refresh' : ''), {
+      method: manual ? 'POST' : 'GET', headers: cursor ? { 'x-catalog-cursor': cursor } : undefined, signal,
+    })
+    catalog = await response.json() as CatalogStatus
+    if (!response.ok || !Array.isArray(catalog.sources)) throw new Error('无法读取外刊目录。')
+    const { cursor: next, ids, sources } = catalog
+    await db.transaction('rw', [db.catalog, db.catalogSync, db.articles], async () => {
+      if (next && (await db.catalogSync.get('catalog'))?.cursor !== cursor) return
+      const articles = sources.filter((source) => publisherIds.includes(source.publisher)).flatMap((source) =>
+        source.articles.filter((item) => item.publisher === source.publisher).map((item) => asExternalArticle(item, source.synced)))
+      if (ids?.length) {
+        const active = new Set(ids)
+        const expired = (await db.catalog.toCollection().primaryKeys()).filter((id) => !active.has(id))
+        if (expired.length) await db.catalog.bulkDelete(expired)
+      }
+      if (articles.length) {
+        const snapshots = await db.articles.bulkGet(articles.map((article) => article.id))
+        const updates = snapshots.flatMap((snapshot, index) => {
+          const latest = articles[index]
+          return snapshot?.external?.publisher === latest.external?.publisher && snapshot &&
+            latest.image && latest.image !== snapshot.image ? [refreshedArticleImage(snapshot, latest)] : []
+        })
+        if (updates.length) await db.articles.bulkPut(updates)
+        await db.catalog.bulkPut(articles)
+      }
+      if (next) await db.catalogSync.put({ id: 'catalog', cursor: next })
+    })
+    if (!catalog.more) break
+  }
+  return catalog!
 }

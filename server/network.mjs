@@ -1,17 +1,19 @@
 import { lookup } from 'node:dns/promises'
 import ipaddr from 'ipaddr.js'
 import { Agent, fetch } from 'undici'
+import publisherInfo from '../shared/publishers.json' with { type: 'json' }
 
 const timeout = 12_000
 export const importer = 'LinguaFlow'
 const proxyRange = ipaddr.parse('198.18.0.0')
-const publisherPaths = new Map([
-  ['learningenglish.voanews.com', /^\/(?:robots\.txt|api\/(?:zmg_pl-vomx-tpeymtm|zoroqql-vomx-tpeptpqq)|a\/[\w/%-]*\d+\.html)$/i],
-  ['globalvoices.org', /^\/feed\/$/],
-  ['www.nasa.gov', /^\/feed\/$/],
-  ['gutendex.com', /^\/books\/\?languages=en$/],
-  ['mirror.cs.odu.edu', /^\/gutenberg-epub\/([1-9]\d{0,5})\/pg\1\.txt$/],
-])
+const publisherPaths = new Map()
+for (const { routes } of Object.values(publisherInfo)) {
+  for (const [host, pattern] of Object.entries(routes)) {
+    const rules = publisherPaths.get(host) ?? []
+    rules.push(new RegExp(pattern, 'i'))
+    publisherPaths.set(host, rules)
+  }
+}
 
 export function parsePublicUrl(input) {
   let url
@@ -109,12 +111,21 @@ export async function publicRequest(input, options) {
   finally { await dispatcher.destroy() }
 }
 
+function isPublisherUrl(url) {
+  return url.protocol === 'https:' && publisherPaths.get(url.hostname)?.some((rule) => rule.test(url.pathname + url.search))
+}
+
 export async function publisherRequest(input, { accept, limit, signal }) {
   const url = parsePublicUrl(input)
-  if (url.protocol !== 'https:' || !publisherPaths.get(url.hostname)?.test(url.pathname + url.search)) {
+  if (!isPublisherUrl(url)) {
     throw new Error('Unexpected publisher URL', { cause: { code: 'ERR_PUBLISHER_URL' } })
   }
   // Only these fixed HTTPS publishers may use a local proxy's synthetic DNS records.
   // Certificate verification and manual redirects still apply; user-supplied URLs use publicRequest.
   return fetchLimited(url, publisherDispatcher, { accept, limit, signal })
+}
+
+export function readingSourceRequest(input, options) {
+  const url = parsePublicUrl(input)
+  return isPublisherUrl(url) ? publisherRequest(url, options) : publicRequest(url, options)
 }

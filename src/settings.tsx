@@ -114,6 +114,7 @@ export function Settings() {
       <p>将替换此浏览器现有的学习数据和阅读偏好。建议先导出当前数据。</p>
       <dl className="backup-preview">{([
         ['文章记录', pending.articles.length], ['阅读进度', pending.progress.length], ['生词', pending.words.length],
+        ...(pending.subscriptions ? [['订阅', pending.subscriptions.length]] : []),
         ['笔记', pending.notes.length], ['学习记录', pending.events.length], ['阅读偏好', pending.preferences.length],
       ] as const).map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
       <div className="modal-actions"><button className="button secondary" disabled={fileBusy} onClick={() => setPending(undefined)}>取消</button>

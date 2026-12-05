@@ -1,9 +1,10 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { importArticle } from './import.mjs'
-import { createDiscovery } from './discovery.mjs'
-import { parsePublicUrl, publicRequest, readLimited } from './network.mjs'
+import { fetchPublicDocument, importArticle } from './import.mjs'
+import { createCatalog } from './catalog.mjs'
+import { parseSubscription } from './publishers.mjs'
+import { parsePublicUrl, publicRequest, readLimited, readingSourceRequest } from './network.mjs'
 
 const configSchema = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }).max(1000),
@@ -111,8 +112,8 @@ async function requestAi(settings, provided, input) {
   }
 }
 
-export function createApi({ importer = importArticle, dictionaryRequest = fetchDictionary, aiRequest = requestAi,
-  discovery = createDiscovery() } = {}) {
+export function createApi({ importer = (url) => importArticle(url, readingSourceRequest), dictionaryRequest = fetchDictionary, aiRequest = requestAi,
+  catalog = createCatalog() } = {}) {
   const api = new Hono()
   api.use('/api/*', async (c, next) => {
     const origin = c.req.header('origin')
@@ -126,8 +127,33 @@ export function createApi({ importer = importArticle, dictionaryRequest = fetchD
   })
   api.use('/api/*', bodyLimit({ maxSize: 24_000, onError: (c) => c.json({ error: '请求过大。' }, 413) }))
   api.get('/api/status', (c) => c.json({ ai: Boolean(envConfig()) }))
-  api.get('/api/discover', async (c) => c.json(await discovery.update()))
-  api.post('/api/discover/refresh', async (c) => c.json(await discovery.update(true)))
+  api.get('/api/discover', async (c) => c.json(await catalog.snapshot(c.req.header('x-catalog-cursor'))))
+  api.post('/api/discover/refresh', async (c) => {
+    await catalog.refresh()
+    return c.json(await catalog.snapshot(c.req.header('x-catalog-cursor')))
+  })
+  api.get('/api/discover/article/:id', async (c) => {
+    const article = await catalog.article(c.req.param('id'))
+    return article ? c.json(article) : c.json({ error: '这篇外刊已不在当前目录中。' }, 404)
+  })
+  api.post('/api/import/feed', async (c) => {
+    const input = await getJson(c, z.object({ url: z.string().trim().min(1).max(2048) }))
+    if (!input) return c.json({ error: '请输入公开的 RSS 或 Atom 订阅地址。' }, 400)
+    try {
+      const { status, url, body } = await fetchPublicDocument(input.url, readingSourceRequest, {
+        accept: 'application/rss+xml,application/atom+xml,application/xml,text/xml', limit: 900_000,
+      })
+      if (status !== 200) throw new Error('订阅源返回 HTTP ' + status)
+      const feed = parseSubscription(body)
+      const articles = feed.items.slice(0, 24).flatMap((item) => {
+        try { return [{ title: item.title, url: String(parsePublicUrl(new URL(item.link, url))), published: item.published }] }
+        catch { return [] }
+      })
+      return c.json({ url: String(url), title: feed.title || url.hostname, articles })
+    } catch {
+      return c.json({ error: '暂时无法读取该公开订阅，请检查网址或稍后重试。' }, 422)
+    }
+  })
   api.post('/api/import', async (c) => {
     const input = await getJson(c, z.object({ url: z.string().trim().min(1).max(2048) }))
     if (!input) return c.json({ error: '请输入有效的网址。' }, 400)
