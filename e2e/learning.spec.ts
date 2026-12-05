@@ -2,8 +2,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function selectText(page: Page, paragraph: number, phrase: string) {
   const block = page.locator('[data-paragraph="' + paragraph + '"]')
-  await block.scrollIntoViewIfNeeded()
-  await block.evaluate((element, term) => {
+  await block.evaluate(async (element, term) => {
+    await document.fonts.ready
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    element.scrollIntoView({ block: 'center' })
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const start = node.textContent?.indexOf(term) ?? -1
@@ -84,13 +86,14 @@ test('桌面阅读、离线查词、高亮、复习和打卡持久化', async ({
     Object.defineProperty(window, 'speechSynthesis', { value: new TestSpeech(), configurable: true })
   })
   await page.goto('/')
-  await expect(page.locator('.article-card')).toHaveCount(5)
+  const collection = page.getByRole('region', { name: '我的文库' })
+  await expect(collection.locator('.article-card')).toHaveCount(5)
   const search = page.getByRole('searchbox', { name: '搜索文章' })
   await search.fill('Morning')
-  await expect(page.locator('.article-card')).toHaveCount(1)
-  await expect(page.locator('.article-card')).toContainText('A Morning Without a Clock')
+  await expect(collection.locator('.article-card')).toHaveCount(1)
+  await expect(collection.locator('.article-card')).toContainText('A Morning Without a Clock')
   await search.clear()
-  await page.getByRole('link', { name: '开始阅读' }).click()
+  await collection.getByRole('link', { name: 'The Quiet Architecture of Cities', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'The Quiet Architecture of Cities', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '阅读排版' }).click()
   await page.getByRole('slider', { name: /字号/ }).press('ArrowRight')
@@ -177,7 +180,7 @@ test('桌面阅读、离线查词、高亮、复习和打卡持久化', async ({
   await expect(page.getByText('模型服务已成功返回响应。')).toBeVisible()
   await page.getByRole('button', { name: '启用会话配置' }).click()
   await page.getByRole('navigation').getByRole('link', { name: '文章库' }).click()
-  await page.getByRole('link', { name: '开始阅读' }).click()
+  await collection.getByRole('link', { name: 'The Quiet Architecture of Cities', exact: true }).click()
   await selectText(page, 0, 'staircase')
   await page.getByRole('button', { name: '语境', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('中文语境义')
@@ -213,7 +216,7 @@ test('移动端文件与粘贴导入、网址失败和跨空库恢复备份', as
   const page = await context.newPage()
   await page.route('**/api/dictionary/**', (route) => route.fulfill({ status: 502, json: { error: '在线词典暂时无法访问。' } }))
   await page.goto('/')
-  await page.getByRole('link', { name: '开始阅读' }).tap()
+  await page.getByRole('region', { name: '我的文库' }).getByRole('link', { name: 'The Quiet Architecture of Cities', exact: true }).tap()
   await selectText(page, 2, 'refuge')
   await expectSelectionPlacement(page, 0.26, 'below')
   await expectSelectionPlacement(page, 0.88, 'above')
@@ -271,11 +274,108 @@ test('移动端文件与粘贴导入、网址失败和跨空库恢复备份', as
   await restored.getByRole('button', { name: '确认替换并恢复' }).click()
   await expect(restored.getByText('学习备份已恢复', { exact: true })).toBeVisible()
   await restored.getByRole('navigation').getByRole('link', { name: '文章库' }).click()
-  await expect(restored.getByRole('heading', { name: 'Paper Boats' })).toBeVisible()
-  await expect(restored.getByRole('heading', { name: 'A Tower of Books' })).toBeVisible()
+  const collection = restored.getByRole('region', { name: '我的文库' })
+  await expect(collection.getByRole('heading', { name: 'Paper Boats' })).toBeVisible()
+  await expect(collection.getByRole('heading', { name: 'A Tower of Books' })).toBeVisible()
   await restored.getByRole('link', { name: '生词本' }).click()
   await expect(restored.locator('.word-card')).toContainText('folds')
   await restored.getByRole('link', { name: '学习统计' }).click()
   await expect(restored.getByText('Paper Boats')).toBeVisible()
   await empty.close()
+})
+
+test('每日外刊推荐与浏览器本地学习闭环', async ({ page }) => {
+  const ids = ['voa-sky', 'nasa-moon', 'nasa-tides', 'gv-park']
+  const story = 'This refuge offers shade to readers who stop here before walking home.'
+  const paragraphs = [story, ...Array(9).fill('The village grew around the water. The people planted trees and made a place to sit.')]
+  const entries = ids.map((key, index) => {
+    const publisher = index === 0 ? 'voa' : index === 3 ? 'global-voices' : 'nasa'
+    const source = index === 0 ? 'https://learningenglish.voanews.com/a/example/12345.html'
+      : index === 3 ? 'https://globalvoices.org/2026/12/04/example/' : 'https://www.nasa.gov/news-release/' + key + '/'
+    return { id: 'external-' + key, title: ['Learning Under the Stars', 'The Moon at Noon', 'Where the Tides Go', 'A Park for Everyone'][index],
+      category: index < 2 ? '科学' : '社会', published: '2026-12-04', author: 'Pat Lee', summary: story, paragraphs, publisher, source }
+  })
+  let unavailable = false
+  let refreshes = 0
+  const catalog = () => ({ sources: (['nasa', 'voa', 'global-voices', 'gutenberg'] as const).map((publisher) => ({
+    publisher, articles: unavailable ? [] : entries.filter((article) => article.publisher === publisher),
+    synced: unavailable ? 0 : 1_800_000_000_000, status: unavailable ? 'unavailable' : 'ready',
+  })) })
+  await page.route('**/api/discover', (route) => route.fulfill({ json: catalog() }))
+  await page.route('**/api/discover/refresh', (route) => { refreshes++; return route.fulfill({ json: catalog() }) })
+  await page.route('**/api/dictionary/**', (route) => route.fulfill({ status: 502, json: { error: '在线词典暂时无法访问。' } }))
+  await page.goto('/')
+  const feature = page.getByRole('region', { name: '今日精选' })
+  const discovery = page.getByRole('region', { name: '外刊发现' })
+  const collection = page.getByRole('region', { name: '我的文库' })
+  await expect(feature.getByRole('link', { name: '开始阅读' })).toHaveAttribute('href', /\/read\/external-/)
+  const title = await feature.getByRole('heading').innerText()
+  await page.reload()
+  await expect(feature.getByRole('heading')).toHaveText(title)
+  await expect(collection.locator('.article-card')).toHaveCount(5)
+  await expect(discovery.locator('.article-card')).toHaveCount(3)
+  await discovery.getByRole('button', { name: '换一批' }).click()
+  await expect(discovery.locator('.article-card')).toHaveCount(1)
+  await discovery.getByRole('combobox', { name: '外刊来源' }).selectOption('nasa')
+  await expect(discovery.locator('.article-card')).toHaveCount(2)
+  await discovery.getByRole('button', { name: '刷新外刊' }).click()
+  await expect.poll(() => refreshes).toBe(1)
+  await expect(discovery.locator('.article-card')).toHaveCount(2)
+
+  await feature.getByRole('link', { name: '开始阅读' }).click()
+  await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+  await expect(page.getByText('Pat Lee', { exact: false }).first()).toBeVisible()
+  await page.getByRole('button', { name: '收藏到我的文库' }).click()
+  await selectText(page, 0, 'refuge')
+  await page.getByRole('button', { name: '词典', exact: true }).click()
+  const dictionary = page.getByRole('dialog', { name: '词典释义' })
+  await expect(dictionary.getByText('庇护处')).toBeVisible()
+  await dictionary.getByRole('button', { name: '收藏', exact: true }).click()
+  await dictionary.getByRole('button', { name: '关闭' }).click()
+  await selectText(page, 0, story)
+  await page.getByRole('button', { name: '笔记', exact: true }).click()
+  await page.getByLabel('备注').fill('同步后仍应保留这段原文')
+  await page.getByRole('button', { name: '保存高亮与笔记' }).click()
+  await expect(page.locator('mark')).toContainText(story)
+  await page.locator('[data-paragraph="6"]').evaluate((paragraph) => paragraph.scrollIntoView({ block: 'start' }))
+  await expect.poll(() => page.locator('.reader-progress progress').getAttribute('value')).not.toBe('0')
+  await page.getByRole('link', { name: '文章库', exact: true }).click()
+  await expect(page.locator('.recent')).toContainText(title)
+  await expect(collection.getByRole('heading', { name: title, exact: true })).toBeVisible()
+
+  unavailable = true
+  await page.reload()
+  await expect(discovery.getByRole('button', { name: '刷新外刊' })).toBeEnabled()
+  await expect(discovery.locator('.article-card')).toHaveCount(3)
+  await expect(discovery.getByRole('status')).toHaveCount(0)
+  await discovery.getByRole('button', { name: '刷新外刊' }).click()
+  await expect(discovery.getByRole('status')).toHaveText('暂时无法刷新，请稍后再试。')
+  await page.locator('.recent').click()
+  await expect(page.locator('mark')).toContainText(story)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '已收藏到文库' }).click()
+  await page.getByRole('button', { name: '标记为已完成' }).click()
+  await expect(page.getByRole('dialog')).toContainText('同步后仍应保留这段原文')
+  await page.getByRole('button', { name: '返回阅读' }).click()
+  await page.getByRole('link', { name: '文章库', exact: true }).click()
+  await expect(collection.getByRole('heading', { name: title, exact: true })).toHaveCount(0)
+  await feature.getByRole('button', { name: '下一篇推荐' }).click()
+  await expect(feature.getByRole('heading')).not.toHaveText(title)
+})
+
+test('冷启动断网仍可读本地文章，首次发现不展示预置外刊', async ({ page }) => {
+  await page.route('**/api/discover', (route) => route.abort())
+  await page.goto('/')
+  const discover = page.getByRole('region', { name: '外刊发现' })
+  await expect(discover.getByText('暂时无法加载外刊')).toBeVisible()
+  await expect(discover.locator('.article-card')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '今日精选' }).getByRole('link', { name: '开始阅读' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '我的文库' }).locator('.article-card')).toHaveCount(5)
+
+  const icon = page.locator('link[rel="icon"]')
+  await expect(icon).toHaveAttribute('href', '/linguaflow-book.svg')
+  const response = await page.request.get('/linguaflow-book.svg')
+  expect(response.ok()).toBe(true)
+  expect(response.headers()['content-type']).toContain('image/svg+xml')
+  expect(await response.text()).toContain('#893e2c')
 })

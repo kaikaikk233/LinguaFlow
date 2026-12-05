@@ -6,9 +6,9 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/newsreader'
 import './styles.css'
 import './study.css'
-import { Library } from './library'
 import { Empty, WorkspaceProvider } from './ui'
 
+const Library = lazy(() => import('./library').then((module) => ({ default: module.Library })))
 const Reader = lazy(() => import('./reader').then((module) => ({ default: module.Reader })))
 const Words = lazy(() => import('./words').then((module) => ({ default: module.Words })))
 const Stats = lazy(() => import('./stats').then((module) => ({ default: module.Stats })))

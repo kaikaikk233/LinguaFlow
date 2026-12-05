@@ -4,6 +4,14 @@ import { Agent, fetch } from 'undici'
 
 const timeout = 12_000
 export const importer = 'LinguaFlow'
+const proxyRange = ipaddr.parse('198.18.0.0')
+const publisherPaths = new Map([
+  ['learningenglish.voanews.com', /^\/(?:robots\.txt|api\/(?:zmg_pl-vomx-tpeymtm|zoroqql-vomx-tpeptpqq)|a\/[\w/%-]*\d+\.html)$/i],
+  ['globalvoices.org', /^\/feed\/$/],
+  ['www.nasa.gov', /^\/feed\/$/],
+  ['gutendex.com', /^\/books\/\?languages=en$/],
+  ['mirror.cs.odu.edu', /^\/gutenberg-epub\/([1-9]\d{0,5})\/pg\1\.txt$/],
+])
 
 export function parsePublicUrl(input) {
   let url
@@ -52,13 +60,18 @@ export async function readLimited(response, limit) {
   }
 }
 
-export async function publicRequest(input, { accept, limit, signal = AbortSignal.timeout(timeout), ...init }) {
-  const url = parsePublicUrl(input)
-  const dispatcher = new Agent({
+export function allowsPublisherDns(addresses) {
+  return addresses.length > 0 && (addresses.every(({ address }) => isPublicAddress(address)) ||
+    addresses.every(({ address }) => ipaddr.IPv4.isValid(address) && ipaddr.IPv4.parse(address).match(proxyRange, 15)))
+}
+
+function dispatcherFor(allowsAddresses) {
+  return new Agent({
     connect: {
+      rejectUnauthorized: true,
       lookup(hostname, options, callback) {
         lookup(hostname, { all: true, verbatim: true }).then((addresses) => {
-          if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
+          if (!allowsAddresses(addresses)) {
             callback(Object.assign(new Error('域名解析到非公网地址。'), { code: 'ERR_NON_PUBLIC_ADDRESS' }))
             return
           }
@@ -68,6 +81,11 @@ export async function publicRequest(input, { accept, limit, signal = AbortSignal
       },
     },
   })
+}
+
+const publisherDispatcher = dispatcherFor(allowsPublisherDns)
+
+async function fetchLimited(url, dispatcher, { accept, limit, signal = AbortSignal.timeout(timeout), ...init }) {
   try {
     const response = await fetch(url, {
       ...init, dispatcher, signal, redirect: 'manual',
@@ -79,9 +97,24 @@ export async function publicRequest(input, { accept, limit, signal = AbortSignal
     }
     return { status: response.status, headers: response.headers, body: await readLimited(response, limit) }
   } catch (error) {
-    if (error.cause?.code === 'ERR_NON_PUBLIC_ADDRESS') throw new Error('域名解析到非公网地址，已阻止访问。')
+    if (error.cause?.code === 'ERR_NON_PUBLIC_ADDRESS') throw new Error('域名解析到非公网地址，已阻止访问。', { cause: error.cause })
     throw error
-  } finally {
-    await dispatcher.destroy()
   }
+}
+
+export async function publicRequest(input, options) {
+  const url = parsePublicUrl(input)
+  const dispatcher = dispatcherFor((addresses) => addresses.length > 0 && addresses.every(({ address }) => isPublicAddress(address)))
+  try { return await fetchLimited(url, dispatcher, options) }
+  finally { await dispatcher.destroy() }
+}
+
+export async function publisherRequest(input, { accept, limit, signal }) {
+  const url = parsePublicUrl(input)
+  if (url.protocol !== 'https:' || !publisherPaths.get(url.hostname)?.test(url.pathname + url.search)) {
+    throw new Error('Unexpected publisher URL', { cause: { code: 'ERR_PUBLISHER_URL' } })
+  }
+  // Only these fixed HTTPS publishers may use a local proxy's synthetic DNS records.
+  // Certificate verification and manual redirects still apply; user-supplied URLs use publicRequest.
+  return fetchLimited(url, publisherDispatcher, { accept, limit, signal })
 }

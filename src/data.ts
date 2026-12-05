@@ -13,11 +13,17 @@ const nonempty = (max: number) => text(max).min(1)
 const timestamp = z.number().int().min(0).max(8.64e15)
 const sourceUrl = z.url({ protocol: /^https?$/ }).max(2048)
 const id = nonempty(200)
+export const publisherIds = ['voa', 'global-voices', 'nasa', 'gutenberg'] as const
+export type PublisherId = typeof publisherIds[number]
+const externalSchema = z.object({
+  publisher: z.enum(publisherIds), excerpt: z.boolean().optional(), saved: z.boolean().optional(),
+  image: sourceUrl.optional(), audio: sourceUrl.optional(),
+})
 const articleSchema = z.object({
   id, title: nonempty(300), paragraphs: z.array(nonempty(150000)).min(1).max(1500),
   category: nonempty(60), level: z.enum(levels), summary: text(500), original: z.boolean(),
   cover: z.number().int().min(0).max(4), source: sourceUrl.optional(), author: text(200).optional(),
-  published: text(120).optional(), created: timestamp,
+  published: text(120).optional(), created: timestamp, external: externalSchema.optional(),
 })
 const progressSchema = z.object({
   articleId: id, paragraph: z.number().int().min(0), percent: z.number().min(0).max(100),
@@ -52,6 +58,8 @@ export type Preferences = z.infer<typeof preferencesSchema>
 export type Rating = typeof ratings[number]
 export type Definition = { pos: string; definition: string; translations: string[] }
 export type Dictionary = { word: string; ipa?: string; definitions: Definition[]; source?: string; offline?: boolean }
+export type FeedCache = { publisher: PublisherId; articles: Article[]; synced: number }
+export type DailyEdition = { id: 'daily'; day: string; article: Article; shown: string[] }
 
 export const defaults: Preferences = {
   id: 'reader', fontSize: 21, lineHeight: 1.8, width: 690, theme: 'light', speed: 1, voice: '',
@@ -66,11 +74,14 @@ export function createDatabase(name = 'LinguaFlow') {
     events: EntityTable<StudyEvent, 'id'>
     preferences: EntityTable<Preferences, 'id'>
     dictionary: EntityTable<Dictionary & { cachedAt: number }, 'word'>
+    feeds: EntityTable<FeedCache, 'publisher'>
+    editions: EntityTable<DailyEdition, 'id'>
   }
   database.version(1).stores({
     articles: 'id', progress: 'articleId,lastRead', words: 'id,articleId,due',
     notes: 'id,articleId', events: 'id,at,type', preferences: 'id', dictionary: 'word',
   })
+  database.version(2).stores({ feeds: 'publisher', editions: 'id' })
   return database
 }
 
@@ -92,6 +103,22 @@ export function useLocal<T>(query: () => Promise<T>, deps: unknown[], initial: T
 export function allArticles(imported: Article[]) {
   const overrides = new Map(imported.map((item) => [item.id, item]))
   return [...examples.map((article) => overrides.get(article.id) ?? article), ...imported.filter((item) => !item.original)]
+}
+
+export function libraryArticles(articles: Article[]) {
+  return articles.filter((article) => !article.external || article.external.saved)
+}
+
+export function openExternalArticle(article: Article, saved?: boolean, database = db) {
+  if (!article.external) throw new Error('缺少外刊来源。')
+  const external = article.external
+  return database.transaction('rw', database.articles, async () => {
+    const existing = await database.articles.get(article.id)
+    if (existing && (saved === undefined || existing.external?.saved === saved)) return existing
+    const snapshot = { ...(existing ?? article), external: { ...(existing?.external ?? external), saved } }
+    await database.articles.put(snapshot)
+    return snapshot
+  })
 }
 
 export function wordCount(value: string) {
@@ -194,11 +221,12 @@ export function recordReview(wordId: string, rating: Rating, database = db, now 
 
 export function deleteArticle(article: Article, database = db) {
   if (article.original) throw new Error('原创示例不能删除。')
-  return database.transaction('rw', database.articles, database.progress, database.words, database.notes, async () => {
+  return database.transaction('rw', [database.articles, database.progress, database.words, database.notes, database.editions], async () => {
     await database.articles.delete(article.id)
     await database.progress.delete(article.id)
     await database.words.where('articleId').equals(article.id).delete()
     await database.notes.where('articleId').equals(article.id).delete()
+    if ((await database.editions.get('daily'))?.article.id === article.id) await database.editions.delete('daily')
   })
 }
 
@@ -243,9 +271,9 @@ export function exportBackup(database = db): Promise<Backup> {
 }
 
 export function restoreBackup(data: Backup, database = db) {
-  const { articles, progress, words, notes, events, preferences } = database
-  return database.transaction('rw', [articles, progress, words, notes, events, preferences], async () => {
-    await Promise.all([articles.clear(), progress.clear(), words.clear(), notes.clear(), events.clear(), preferences.clear()])
+  const { articles, progress, words, notes, events, preferences, editions } = database
+  return database.transaction('rw', [articles, progress, words, notes, events, preferences, editions], async () => {
+    await Promise.all([articles.clear(), progress.clear(), words.clear(), notes.clear(), events.clear(), preferences.clear(), editions.clear()])
     await Promise.all([articles.bulkPut(data.articles), progress.bulkPut(data.progress), words.bulkPut(data.words),
       notes.bulkPut(data.notes), events.bulkPut(data.events), preferences.bulkPut(data.preferences)])
   })

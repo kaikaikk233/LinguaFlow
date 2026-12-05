@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookA, Bookmark, Check, CircleCheck, FilePenLine, Highlighter, PanelRight, Pause, Play, ScanText, Sparkles, Square, Type, Volume2, X } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, saveProgress, useLocal, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
+import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, openExternalArticle, saveProgress, useLocal, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
 import { examples } from './examples'
-import { Cover } from './library'
+import { ArticleBookmark, ArticleCover, findExternalArticle } from './discovery'
+import { displayDate, externalMedia, publisherInfo, sourceName } from './external-content'
 import { Empty, Modal, ReaderPreferences, request, useWorkspace, type AiMode, type AiResult } from './ui'
 import { lookupDictionary, readSelection, useSpeech, type Selection } from './reader-tools'
 import { SelectionMenu } from './selection-menu'
@@ -138,6 +139,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const styleTrigger = useRef<HTMLButtonElement>(null)
   const audioTrigger = useRef<HTMLButtonElement>(null)
   const studyTrigger = useRef<HTMLButtonElement>(null)
+  const originalAudio = useRef<HTMLAudioElement>(null)
   const [progress, setProgress] = useState<Progress>(initial ?? { articleId: article.id, completed: false, lastRead: 0, paragraph: 0, percent: 0 })
   const position = useRef(progress)
   const [control, setControl] = useState<'style' | 'audio'>()
@@ -154,6 +156,8 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const speech = useSpeech(preferences)
   const difficulty = useMemo(() => estimateDifficulty(article.paragraphs), [article.paragraphs])
   const hasAi = Boolean(workspace.config || workspace.serverAi)
+  const audioUrl = externalMedia(article, 'audio')
+  const publisher = article.external && publisherInfo[article.external.publisher]
   const activeSelection = lookup ?? selection
   const term = activeSelection ? normalizeTerm(activeSelection.quote) : ''
   const singleWord = /^[a-z][a-z'-]{0,79}$/.test(term)
@@ -318,6 +322,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
 
   function startSpeech(values: string[], kind: 'article' | 'selection') {
     if (!speech.supported) { notify('此浏览器不支持原生朗读。', true); return }
+    originalAudio.current?.pause()
     speech.start(values, kind)
   }
 
@@ -390,7 +395,7 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
     <main className={'reader-layout' + (sidebar && wideReader ? ' with-sidebar' : '')} style={{ '--reading-width': preferences.width + 'px' } as CSSProperties}>
       <article className="reader-article">
         <header className="reader-heading">
-          <p className="reader-kicker"><strong>{article.category}</strong><span>{article.original ? '原创示例素材' : '本地导入'}</span></p>
+          <p className="reader-kicker"><strong>{article.category}</strong><span>{sourceName(article)}</span></p>
           <h1 lang="en">{article.title}</h1>{article.original && <p className="reader-dek">{article.summary}</p>}
           <div className="reader-meta"><label className="difficulty-label">难度
             <select aria-label="文章难度" value={article.level} onChange={async (e) => {
@@ -399,12 +404,29 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
               catch { notify('无法更新文章难度，请重试。', true) }
             }}>{levels.map((level) => <option key={level}>{level}</option>)}</select></label>
             <span>{difficulty.words} 词</span><span>约 {Math.max(1, Math.ceil(difficulty.words / 130))} 分钟</span>
-            {article.author && <span>{article.author}</span>}{article.published && <span>{article.published}</span>}
-            {article.source && <a href={article.source} target="_blank" rel="noreferrer">查看来源 ↗</a>}
+            {!publisher && article.author && <span>{article.author}</span>}{!publisher && article.published && <span>{article.published}</span>}
+            {!publisher && article.source && <a href={article.source} target="_blank" rel="noreferrer">查看来源 ↗</a>}
           </div>
-          {!article.original && <p className="muted small">自动估计 {difficulty.level} · 平均句长 {difficulty.average} 词 · 长词 {difficulty.long}%</p>}
+          {!article.original && !publisher && <p className="muted small">自动估计 {difficulty.level} · 平均句长 {difficulty.average} 词 · 长词 {difficulty.long}%</p>}
+          {publisher && <div className="reader-attribution">
+            <p>{article.author && <strong>{article.author} · </strong>}{article.source &&
+              <a href={article.source} target="_blank" rel="noreferrer">{publisher.name} 原文 ↗</a>}
+              {article.published && <span> · {displayDate(article.published)}</span>}
+            </p>
+            <p><a href={publisher.licenseUrl} target="_blank" rel="noreferrer">{publisher.license}</a>
+              {article.external?.excerpt ? ' · 原著节选，排版已调整' : ' · 文字版，已调整排版并省略部分内容'}
+              {externalMedia(article, 'image') ? ' · 原图来源 NASA' : ''}</p>
+            {article.external?.publisher === 'gutenberg' && <p className="classic-notice" lang="en">
+              This eBook is for the use of anyone anywhere in the United States and most other parts of the world at no cost and with almost no restrictions whatsoever.
+              You may copy it, give it away or re-use it under the terms of the <a href={publisher.licenseUrl} target="_blank" rel="noreferrer">Project Gutenberg License</a>
+              {' '}included with this eBook or online at www.gutenberg.org. If you are not located in the United States, you’ll have to check the laws of the country where you are located before using this ebook.
+            </p>}
+            <ArticleBookmark article={article} saved={Boolean(article.external?.saved)} />
+          </div>}
         </header>
-        {article.original && <div className="reader-cover"><Cover article={article} /></div>}
+        {(article.original || article.external) && <div className="reader-cover"><ArticleCover article={article} /></div>}
+        {audioUrl && <div className="publisher-audio"><span>VOA 原声</span>
+          <audio ref={originalAudio} controls preload="none" src={audioUrl} aria-label="VOA 原声" onPlay={speech.stop} /></div>}
         <p className="selection-hint"><Highlighter size={14} />划选英文可查词、朗读或记笔记。</p>
         <div className="article-body" ref={body} lang="en"
           style={{ fontSize: preferences.fontSize + 'px', lineHeight: preferences.lineHeight }}>
@@ -468,17 +490,25 @@ export function Reader() {
   const paragraph = value !== null && /^\d+$/.test(value) ? Number(value) : null
   const example = examples.find((item) => item.id === id)
   const article = useLocal(() => db.articles.get(id), [id], undefined)
-  const [loaded, setLoaded] = useState<{ id: string; exists: boolean; progress?: Progress }>()
+  const [loaded, setLoaded] = useState<{ id: string; snapshot?: Article; progress?: Progress; failed?: boolean }>()
   useEffect(() => {
-    let active = true
-    void Promise.all([db.articles.get(id), db.progress.get(id)]).then(([item, progress]) => {
-      if (active) setLoaded({ id, exists: Boolean(item || example), progress })
-    }).catch(() => { if (active) setLoaded({ id, exists: Boolean(example) }) })
-    return () => { active = false }
+    const controller = new AbortController()
+    const { signal } = controller
+    void Promise.all([db.articles.get(id), db.progress.get(id)]).then(async ([item, progress]) => {
+      let snapshot = item ?? example
+      if (!snapshot && id.startsWith('external-')) {
+        const external = await findExternalArticle(id, signal)
+        if (external && !signal.aborted) snapshot = await openExternalArticle(external)
+      }
+      if (!signal.aborted) setLoaded({ id, snapshot, progress })
+    }).catch(() => { if (!signal.aborted) setLoaded({ id, snapshot: example, failed: true }) })
+    return () => controller.abort()
   }, [id, example])
   if (loaded?.id !== id) return <main className="page"><p className="muted" role="status">正在打开文章…</p></main>
-  const current = (article?.id === id ? article : undefined) ?? example
-  if (!current && loaded.exists) return <main className="page"><p className="muted" role="status">正在加载正文…</p></main>
-  if (!current) return <main className="page"><Empty title="文章不存在" detail="这篇文章可能已从本地删除。" link={['/', '返回文章库']} /></main>
+  const current = (article?.id === id ? article : undefined) ?? loaded.snapshot
+  if (!current) return <main className="page"><Empty title="暂时无法打开文章" detail={loaded.failed
+    ? '读取或保存本地正文失败，请重试。'
+    : id.startsWith('external-') ? '这篇外刊目前不在可用目录中。可以返回外刊发现查看其他文章。' : '这篇文章可能已从本地删除。'}
+    link={['/', '返回文章库']} /></main>
   return <ReaderContent key={id} article={current} initial={loaded.progress} at={paragraph !== null && paragraph < current.paragraphs.length ? paragraph : null} />
 }

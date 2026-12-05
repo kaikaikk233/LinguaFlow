@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createDatabase, dateKey, estimateDifficulty, exportBackup, finishArticle, normalizeTerm, parseBackup, parsePlain, recordReview, restoreBackup, saveProgress, schedule, streakDays, type Article, type Word } from './data'
+import { createDatabase, dateKey, estimateDifficulty, exportBackup, finishArticle, libraryArticles, normalizeTerm, openExternalArticle, parseBackup, parsePlain, recordReview, restoreBackup, saveProgress, schedule, streakDays, type Article, type Word } from './data'
 import { examples } from './examples'
+import { rankArticles, setDailyEdition } from './recommendations'
 
 const now = new Date(2026, 10, 16, 12).getTime()
 const word: Word = { id: 'refuge', term: 'refuge', articleId: examples[0].id, paragraph: 2,
@@ -43,6 +45,75 @@ describe('间隔重复与日期', () => {
     }))
     expect(streakDays(events, new Date(now))).toBe(2)
     expect(streakDays(events, new Date(2026, 10, 18))).toBe(0)
+  })
+})
+
+describe('外刊与每日推荐', () => {
+  const external: Article = { ...examples[2], id: 'external-nasa-test', original: false, source: 'https://www.nasa.gov/news-release/test/',
+    external: { publisher: 'nasa' }, title: 'An external article' }
+
+  it('原位迁移旧 IndexedDB 并保留已有单词与进度', async () => {
+    const database = newDatabase()
+    const old = new Dexie(database.name)
+    old.version(1).stores({
+      articles: 'id', progress: 'articleId,lastRead', words: 'id,articleId,due',
+      notes: 'id,articleId', events: 'id,at,type', preferences: 'id', dictionary: 'word',
+    })
+    await old.table('words').add(word)
+    await old.table('progress').add(position)
+    old.close()
+    expect(await database.words.get(word.id)).toEqual(word)
+    expect(await database.progress.get(position.articleId)).toEqual(position)
+    expect(await database.feeds.count()).toBe(0)
+  })
+
+  it('打开冻结外刊正文，取消收藏保留学习数据，跨备份恢复来源与原文', async () => {
+    const database = newDatabase()
+    const first = await openExternalArticle(external, undefined, database)
+    expect(libraryArticles([first])).toHaveLength(0)
+    const changed = { ...external, title: 'Changed online', paragraphs: ['A new page.'] }
+    const saved = await openExternalArticle(changed, true, database)
+    expect(libraryArticles([saved])).toHaveLength(1)
+    const notes = { id: 'annotation', articleId: external.id, paragraph: 0, lastParagraph: 0,
+      start: 0, end: 7, quote: external.paragraphs[0].slice(0, 7), note: '备注', created: now }
+    await database.notes.add(notes)
+    await database.words.add({ ...word, articleId: external.id, paragraph: 0 })
+    await saveProgress({ ...position, articleId: external.id }, database)
+    await openExternalArticle(changed, false, database)
+    database.close()
+    await database.open()
+    const backup = parseBackup(JSON.stringify(await exportBackup(database)))
+    const target = newDatabase()
+    await restoreBackup(backup, target)
+    expect(await target.articles.get(external.id)).toMatchObject({ title: external.title, paragraphs: external.paragraphs,
+      source: external.source, external: { publisher: 'nasa', saved: false } })
+    expect(await target.notes.get(notes.id)).toEqual(notes)
+    expect((await target.words.get(word.id))?.articleId).toBe(external.id)
+    expect((await target.progress.get(external.id))?.percent).toBe(45)
+  })
+
+  it('推荐根据词汇和主题调整，并发与重复加载保留当天选题', async () => {
+    const database = newDatabase()
+    const good = { ...external, id: 'external-nasa-word', paragraphs: ['We took refuge under a rocky ledge.'] }
+    const similar = { ...external, id: 'external-nasa-unrelated', paragraphs: ['There are rocks on the coast.'] }
+    const ambiguous = { ...external, id: 'external-nasa-partial', paragraphs: ['The refugees had finally found a home.'] }
+    const history = [examples[0], similar, good, ambiguous]
+    const day = '2026-12-04'
+    const ranked = rankArticles([examples[0], similar, good, ambiguous], history, [], [word], day)
+    expect(ranked[0].article.id).toBe(good.id)
+    expect(ranked.find(({ article }) => article.id === ambiguous.id)?.matches).toEqual([])
+    const city = { ...similar, id: 'external-nasa-city', category: examples[0].category }
+    const cityHistory = { ...position, completed: true }
+    expect(rankArticles([similar, city], [examples[0]], [cityHistory], [], day)[0].article.id).toBe(city.id)
+    const [first, same] = await Promise.all([setDailyEdition(day, ranked, [], undefined, database),
+      setDailyEdition(day, [...ranked].reverse(), [], undefined, database)])
+    expect(first?.article.id).toBe(same?.article.id)
+    expect(first?.article.id).toBe(good.id)
+    const tomorrow = await setDailyEdition('2026-12-05', ranked, [], undefined, database)
+    expect(tomorrow?.article.id).not.toBe(first?.article.id)
+    const done = await setDailyEdition('2026-12-05', ranked,
+      [{ ...position, articleId: tomorrow!.article.id, completed: true }], tomorrow?.article.id, database)
+    expect(done?.shown).toHaveLength(2)
   })
 })
 

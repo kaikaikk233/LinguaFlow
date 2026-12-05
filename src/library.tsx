@@ -1,19 +1,15 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowRight, ArrowUpRight, BookOpen, FileText, Globe2, Plus, Search, Trash2, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
-import { allArticles, db, deleteArticle, estimateDifficulty, levels, parsePlain, useLocal, wordCount, type Article, type Progress } from './data'
+import { allArticles, dateKey, db, deleteArticle, estimateDifficulty, levels, libraryArticles, parsePlain, useLocal, type Article } from './data'
+import { ArticleBookmark, ArticleCover, Discovery, useDiscovery } from './discovery'
+import { readingMinutes, sourceName } from './external-content'
+import { chooseFeatured, rankArticles, setDailyEdition } from './recommendations'
 import { Empty, Modal, request, useWorkspace } from './ui'
 import './library.css'
 
-const status = (progress?: Progress) => progress?.completed ? '已读' : progress ? '阅读中' : '未读'
-const minutes = (article: Article) => Math.max(1, Math.ceil(wordCount(article.paragraphs.join(' ')) / 130))
+const status = (progress?: { completed: boolean }) => progress?.completed ? '已读' : progress ? '阅读中' : '未读'
 type RemoteArticle = Pick<Article, 'title' | 'paragraphs' | 'author' | 'published'> & { source: string }
-export function Cover({ article, lazy = false }: { article: Article; lazy?: boolean }) {
-  return article.original
-    ? <img className="cover" src={'/covers/' + article.cover + '.jpg'} alt="" loading={lazy ? 'lazy' : 'eager'} />
-    : <div className="cover imported-cover"><FileText strokeWidth={1} size={46} /></div>
-}
-
 function ImportArticle({ close }: { close: () => void }) {
   const [method, setMethod] = useState<'paste' | 'file' | 'url'>('paste')
   const [title, setTitle] = useState('')
@@ -113,9 +109,49 @@ function ImportArticle({ close }: { close: () => void }) {
   </Modal>
 }
 
+function useEditionDay() {
+  const [day, setDay] = useState(() => dateKey(Date.now()))
+  useEffect(() => {
+    function update() { setDay(dateKey(Date.now())) }
+    const tomorrow = new Date()
+    tomorrow.setHours(24, 0, 0, 0)
+    const timeout = window.setTimeout(update, +tomorrow - Date.now() + 25)
+    document.addEventListener('visibilitychange', update)
+    window.addEventListener('focus', update)
+    return () => {
+      window.clearTimeout(timeout)
+      document.removeEventListener('visibilitychange', update)
+      window.removeEventListener('focus', update)
+    }
+  }, [day])
+  return day
+}
+
 export function Library() {
-  const articles = allArticles(useLocal(() => db.articles.toArray(), [], [] as Article[]))
-  const progress = useLocal(() => db.progress.orderBy('lastRead').reverse().toArray(), [], [] as Progress[])
+  const study = useLocal(async () => ({
+    stored: await db.articles.toArray(),
+    progress: await db.progress.orderBy('lastRead').reverse().toArray(),
+    words: await db.words.toArray(),
+    edition: await db.editions.get('daily'),
+  }), [], undefined)
+  const day = useEditionDay()
+  const discovery = useDiscovery()
+  const articles = useMemo(() => allArticles(study?.stored ?? []), [study])
+  const personal = libraryArticles(articles)
+  const saved = new Set(personal.filter((article) => article.external).map((article) => article.id))
+  const external = useMemo(() => discovery.feeds?.flatMap((feed) => feed.articles) ?? [], [discovery.feeds])
+  const ranking = useMemo(() => {
+    const history = new Map(articles.map((article) => [article.id, article]))
+    const catalog = external.map((article) => history.get(article.id) ?? article)
+    const candidates = [...new Map([...external, ...articles].map((article) => [article.id, article])).values()]
+    const progress = study?.progress ?? []
+    const words = study?.words ?? []
+    return {
+      features: rankArticles(candidates, articles, progress, words, day),
+      discovery: rankArticles(catalog, articles, progress, words, day),
+    }
+  }, [articles, external, study, day])
+  const progress = study?.progress ?? []
   const progressById = new Map(progress.map((item) => [item.articleId, item]))
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('全部')
@@ -124,10 +160,27 @@ export function Library() {
   const [importing, setImporting] = useState(false)
   const [removing, setRemoving] = useState<Article>()
   const [deleting, setDeleting] = useState(false)
+  const [pickingNext, setPickingNext] = useState(false)
+  const [fallback, setFallback] = useState<Article>()
   const { notify } = useWorkspace()
-  const categories = ['全部', ...new Set(articles.map((item) => item.category))]
-  const [featured, ...otherArticles] = articles
-  const filtered = [...otherArticles, featured].filter((article) => article.title.toLowerCase().includes(query.trim().toLowerCase()) &&
+  const edition = study?.edition?.day === day ? study.edition : undefined
+  const storedFeature = articles.find((article) => article.id === edition?.article.id)
+  const featured = storedFeature ?? edition?.article ?? fallback
+  const discovered = [...ranking.discovery.filter(({ article }) => article.id !== featured?.id),
+    ...ranking.discovery.filter(({ article }) => article.id === featured?.id)]
+  const canPick = Boolean(study && discovery.feeds && (external.length || discovery.finished))
+  const canAdvance = edition && progressById.get(edition.article.id)?.completed &&
+    chooseFeatured(ranking.features, progress, edition, true)
+  useEffect(() => {
+    if (edition || !canPick || !study) return
+    void setDailyEdition(day, ranking.features, study.progress).catch(() => {
+      setFallback(chooseFeatured(ranking.features, study.progress, study.edition))
+    })
+  }, [edition, canPick, study, day, ranking.features])
+
+  const categories = ['全部', ...new Set(personal.map((item) => item.category))]
+  const ordered = [...personal.filter((article) => article.id !== featured?.id), ...personal.filter((article) => article.id === featured?.id)]
+  const filtered = ordered.filter((article) => article.title.toLowerCase().includes(query.trim().toLowerCase()) &&
     (category === '全部' || article.category === category) && (!level || article.level === level) &&
     (!state || status(progressById.get(article.id)) === state))
   const last = articles.find((article) => article.id === progress[0]?.articleId)
@@ -141,25 +194,36 @@ export function Library() {
       </div>
       <button className="button secondary import-button" onClick={() => setImporting(true)}><Plus size={17} />导入文章</button>
     </header>
-    <section className="featured" aria-label="精选文章">
-      <Link className="featured-cover" to={'/read/' + featured.id} tabIndex={-1} aria-label={'阅读精选文章 ' + featured.title}><Cover article={featured} /></Link>
+    {featured ? <section className="featured" aria-label="今日精选">
+      <Link className="featured-cover" to={'/read/' + featured.id} tabIndex={-1} aria-label={'阅读精选文章 ' + featured.title}><ArticleCover article={featured} /></Link>
       <div className="featured-copy">
-        <p className="feature-label"><strong>编辑精选</strong><span>{featured.category}</span></p>
+        <p className="feature-label"><strong>今日精选</strong><span>{sourceName(featured)}</span><span>· {featured.category}</span></p>
         <h2 lang="en">{featured.title}</h2>
         <p className="feature-dek">{featured.summary}</p>
         <div className="feature-footer">
-          <p className="feature-meta">{featured.level} <span aria-hidden="true">·</span> {minutes(featured)} 分钟</p>
-          <Link className="feature-link" to={'/read/' + featured.id}>开始阅读 <ArrowUpRight size={17} /></Link>
+          <p className="feature-meta">{featured.level} <span aria-hidden="true">·</span> {readingMinutes(featured)} 分钟</p>
+          {canAdvance ? <button className="feature-link feature-next" disabled={pickingNext} onClick={async () => {
+            setPickingNext(true)
+            try { await setDailyEdition(day, ranking.features, progress, featured.id) }
+            catch { notify('暂时无法更新推荐，请重试。', true) }
+            finally { setPickingNext(false) }
+          }}>下一篇推荐 <ArrowRight size={17} /></button>
+            : <Link className="feature-link" to={'/read/' + featured.id}>开始阅读 <ArrowUpRight size={17} /></Link>}
         </div>
       </div>
-    </section>
+    </section> : <section className="featured" aria-label="今日精选" aria-busy="true">
+      <div className="featured-cover" /><div className="featured-copy">
+        <p className="feature-label"><strong>今日精选</strong></p><p className="feature-dek" role="status">正在挑选文章…</p>
+      </div>
+    </section>}
     {last && latest && <Link className="recent" to={'/read/' + last.id}>
       <span className="recent-label"><BookOpen size={17} />{latest.completed ? '最近读完' : '继续上次阅读'}</span>
       <strong lang="en">{last.title}</strong>
       {!latest.completed && <span className="recent-progress">{latest.percent}%</span>}<ArrowRight size={17} />
     </Link>}
+    <Discovery ranked={discovered} saved={saved} state={discovery} />
     <section className="article-collection" aria-labelledby="collection-title">
-      <div className="collection-title"><h2 id="collection-title">全部文章</h2><span aria-live="polite">{filtered.length} 篇</span></div>
+      <div className="collection-title"><h2 id="collection-title">我的文库</h2><span aria-live="polite">{filtered.length} 篇</span></div>
       <div className="collection-filter library-filters">
         <div className="filter-tabs" role="group" aria-label="分类筛选">{categories.map((item) =>
           <button key={item} aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}</div>
@@ -172,13 +236,14 @@ export function Library() {
       {filtered.length ? <div className="article-grid">{filtered.map((article) => {
         const reading = status(progressById.get(article.id))
         return <article className="article-card" key={article.id}>
-          <Link className="card-cover" to={'/read/' + article.id} tabIndex={-1} aria-label={'封面 · ' + article.title}><Cover article={article} lazy /></Link>
+          <Link className="card-cover" to={'/read/' + article.id} tabIndex={-1} aria-label={'封面 · ' + article.title}><ArticleCover article={article} lazy /></Link>
           <div className="card-copy">
-            <div className="card-meta"><span>{article.category} · {article.original ? '原创示例素材' : '本地导入'}</span><span>{article.level} · {minutes(article)} 分钟</span></div>
+            <div className="card-meta"><span>{article.category} · {sourceName(article)}</span><span>{article.level} · {readingMinutes(article)} 分钟</span></div>
             <h3 lang="en"><Link to={'/read/' + article.id}>{article.title}</Link></h3>
             <p>{article.summary}</p>
             <div className="card-bottom"><span className="reading-state" data-state={reading}>{reading}</span>
-              {!article.original && <button className="icon-button compact" onClick={() => setRemoving(article)} aria-label={'删除 ' + article.title}><Trash2 size={16} /></button>}
+              {article.external ? <ArticleBookmark article={article} saved compact />
+                : !article.original && <button className="icon-button compact" onClick={() => setRemoving(article)} aria-label={'删除 ' + article.title}><Trash2 size={16} /></button>}
               <Link to={'/read/' + article.id} aria-label={'阅读 ' + article.title} className="card-arrow"><ArrowUpRight size={19} /></Link>
             </div>
           </div>

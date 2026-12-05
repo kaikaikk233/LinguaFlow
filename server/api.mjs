@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { importArticle } from './import.mjs'
+import { createDiscovery } from './discovery.mjs'
 import { parsePublicUrl, publicRequest, readLimited } from './network.mjs'
 
 const configSchema = z.object({
@@ -110,7 +111,8 @@ async function requestAi(settings, provided, input) {
   }
 }
 
-export function createApi({ importer = importArticle, dictionaryRequest = fetchDictionary, aiRequest = requestAi } = {}) {
+export function createApi({ importer = importArticle, dictionaryRequest = fetchDictionary, aiRequest = requestAi,
+  discovery = createDiscovery() } = {}) {
   const api = new Hono()
   api.use('/api/*', async (c, next) => {
     const origin = c.req.header('origin')
@@ -124,6 +126,8 @@ export function createApi({ importer = importArticle, dictionaryRequest = fetchD
   })
   api.use('/api/*', bodyLimit({ maxSize: 24_000, onError: (c) => c.json({ error: '请求过大。' }, 413) }))
   api.get('/api/status', (c) => c.json({ ai: Boolean(envConfig()) }))
+  api.get('/api/discover', async (c) => c.json(await discovery.update()))
+  api.post('/api/discover/refresh', async (c) => c.json(await discovery.update(true)))
   api.post('/api/import', async (c) => {
     const input = await getJson(c, z.object({ url: z.string().trim().min(1).max(2048) }))
     if (!input) return c.json({ error: '请输入有效的网址。' }, 400)

@@ -4,11 +4,15 @@ import { stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
 import { createApi } from './api.mjs'
+import { createDiscovery } from './discovery.mjs'
 
 const port = Number(process.env.PORT || 5173)
 const host = '127.0.0.1'
 const development = process.argv.includes('--dev')
-const api = getRequestListener(createApi().fetch)
+const discovery = createDiscovery({
+  onFailure: (publisher, error) => console.warn('外刊更新失败 [%s] %s', publisher, error.cause?.code ?? error.message),
+})
+const api = getRequestListener(createApi({ discovery }).fetch)
 const root = resolve('dist')
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8',
@@ -46,4 +50,10 @@ if (development) {
   try { await stat(resolve(root, 'index.html')) }
   catch { console.error('缺少构建产物，请先运行 npm run build。'); process.exit(1) }
 }
-server.listen(port, host, () => console.log('LinguaFlow  http://' + host + ':' + server.address().port))
+server.listen(port, host, () => {
+  console.log('LinguaFlow  http://' + host + ':' + server.address().port)
+  void discovery.update()
+})
+const refresh = setInterval(() => void discovery.update(), 5 * 60_000)
+refresh.unref()
+server.once('close', () => clearInterval(refresh))

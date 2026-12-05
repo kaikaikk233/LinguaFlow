@@ -13,11 +13,12 @@ function deniedByMetadata(document) {
     Boolean(document.querySelector('meta[property="article:content_tier"][content="locked"], [data-paywall="true"]'))
 }
 
-export function extractArticle(html, url) {
+export function extractArticle(html, url, inspect) {
   const dom = new JSDOM(html, { url: String(url) })
   try {
     const { document } = dom.window
     if (deniedByMetadata(document)) throw new Error('网站限制使用此页面，或正文需要订阅。')
+    const metadata = inspect?.(document)
     const date = document.querySelector('meta[property="article:published_time"], meta[name="date"], time[datetime]')
     const published = date?.getAttribute('content') ?? date?.getAttribute('datetime') ?? undefined
     document.querySelectorAll('script,style,iframe,object,embed,form').forEach((node) => node.remove())
@@ -32,7 +33,7 @@ export function extractArticle(html, url) {
       .map((node) => node.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean)
     if (!paragraphs.length) paragraphs.push(...article.textContent.trim().split(/\n\s*\n/).filter(Boolean))
     if (paragraphs.length > 1500 || paragraphs.join(' ').length > 150000) throw new Error('网页正文过长，请分篇粘贴。')
-    return { title: (article.title ?? '未命名文章').trim().slice(0, 300) || '未命名文章', paragraphs,
+    return { ...metadata, title: (article.title ?? '未命名文章').trim().slice(0, 300) || '未命名文章', paragraphs,
       source: String(url), author: article.byline?.trim().slice(0, 200),
       published: (article.publishedTime ?? published)?.slice(0, 120) }
   } finally {
@@ -40,10 +41,11 @@ export function extractArticle(html, url) {
   }
 }
 
-export async function importArticle(input, request = publicRequest) {
+export async function importArticle(input, request = publicRequest, { inspect, allow = () => true,
+  signal = AbortSignal.timeout(16_000) } = {}) {
   let url = parsePublicUrl(input)
-  const signal = AbortSignal.timeout(16_000)
   for (let redirect = 0; redirect <= 3; redirect++) {
+    if (!allow(url)) throw new Error('网页超出内容源的允许范围。')
     const robotsUrl = new URL('/robots.txt', url)
     const robots = await request(robotsUrl, { limit: 256_000, signal, accept: 'text/plain' })
     if (robots.status === 200 && robotsParser(String(robotsUrl), robots.body).isAllowed(String(url), importer) === false) {
@@ -63,7 +65,7 @@ export async function importArticle(input, request = publicRequest) {
     if (/\b(noindex|noarchive|nosnippet|none)\b/i.test(page.headers.get('x-robots-tag') ?? '')) {
       throw new Error('网站限制导入该页面。')
     }
-    return extractArticle(page.body, url)
+    return extractArticle(page.body, url, inspect)
   }
   throw new Error('网页重定向次数过多。')
 }

@@ -429,3 +429,7 @@ progress::-moz-progress-bar { background: var(--accent); }
   .icon-button { width: 44px; min-width: 44px; }
   .form-stack label :is(input:not([type='range']), textarea), .search input { font-size: 16px; }
 }
+.cover { width: 100%; height: 100%; object-fit: cover; }
+.publisher-cover { display: block; background-size: cover; background-position: center; }
+.publisher-cover img { width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.publisher-cover img[data-loaded='true'] { opacity: 1; }
