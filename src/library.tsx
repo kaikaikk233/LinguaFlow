@@ -1,16 +1,17 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { ArrowRight, ArrowUpRight, BookOpen, Clock3, FileText, Globe2, Plus, Search, Trash2, Upload } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BookOpen, FileText, Globe2, Plus, Search, Trash2, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { allArticles, db, deleteArticle, estimateDifficulty, levels, parsePlain, useLocal, wordCount, type Article, type Progress } from './data'
-import { Empty, Modal, PageHeading, request, useWorkspace } from './ui'
+import { Empty, Modal, request, useWorkspace } from './ui'
+import './library.css'
 
 const status = (progress?: Progress) => progress?.completed ? '已读' : progress ? '阅读中' : '未读'
 const minutes = (article: Article) => Math.max(1, Math.ceil(wordCount(article.paragraphs.join(' ')) / 130))
 type RemoteArticle = Pick<Article, 'title' | 'paragraphs' | 'author' | 'published'> & { source: string }
-export function Cover({ article, className = '' }: { article: Article; className?: string }) {
+export function Cover({ article, lazy = false }: { article: Article; lazy?: boolean }) {
   return article.original
-    ? <img className={'cover ' + className} src={'/covers/' + article.cover + '.jpg'} alt="" />
-    : <div className={'cover imported-cover ' + className}><FileText strokeWidth={1} size={46} /></div>
+    ? <img className="cover" src={'/covers/' + article.cover + '.jpg'} alt="" loading={lazy ? 'lazy' : 'eager'} />
+    : <div className="cover imported-cover"><FileText strokeWidth={1} size={46} /></div>
 }
 
 function ImportArticle({ close }: { close: () => void }) {
@@ -96,7 +97,7 @@ function ImportArticle({ close }: { close: () => void }) {
           placeholder="粘贴英文文章，段落之间可留一空行。" onChange={(e) => { setBody(e.target.value); setLevel('') }} /></label>}
         {difficulty && <><div className="form-row">
           <label>分类<input value={category} maxLength={60} onChange={(e) => setCategory(e.target.value)} /></label>
-          <label>阅读难度<select value={level || difficulty.level} onChange={(e) => setLevel(e.target.value as Article['level'])}>
+          <label>阅读难度<select aria-label="阅读难度" value={level || difficulty.level} onChange={(e) => setLevel(e.target.value as Article['level'])}>
             {levels.map((item) => <option key={item}>{item}</option>)}
           </select></label>
         </div><p className="muted small">自动估计 {difficulty.level} · {difficulty.words} 词 · 平均句长 {difficulty.average} 词 · 长词 {difficulty.long}%</p></>}
@@ -125,52 +126,65 @@ export function Library() {
   const [deleting, setDeleting] = useState(false)
   const { notify } = useWorkspace()
   const categories = ['全部', ...new Set(articles.map((item) => item.category))]
-  const filtered = articles.filter((article) => article.title.toLowerCase().includes(query.trim().toLowerCase()) &&
+  const [featured, ...otherArticles] = articles
+  const filtered = [...otherArticles, featured].filter((article) => article.title.toLowerCase().includes(query.trim().toLowerCase()) &&
     (category === '全部' || article.category === category) && (!level || article.level === level) &&
     (!state || status(progressById.get(article.id)) === state))
-  const featured = articles[0]
   const last = articles.find((article) => article.id === progress[0]?.articleId)
   const latest = last && progressById.get(last.id)
 
   return <main className="page library">
-    <PageHeading kicker="THE READING ROOM" title="文章库" detail="挑一篇喜欢的文章，让阅读和学习同时发生。">
-      <button className="button primary" onClick={() => setImporting(true)}><Plus size={19} />导入文章</button>
-    </PageHeading>
-    <section className="featured" aria-label="精选文章">
-      <div className="featured-copy"><span className="feature-kicker"><span />本期精选 · EDITOR’S PICK</span>
-        <h2 lang="en">{featured.title}</h2><p>{featured.summary}</p>
-        <div className="feature-meta"><span>{featured.category}</span><span>{featured.level}</span><span><Clock3 size={14} /> {minutes(featured)} 分钟</span></div>
-        <Link className="button feature-button" to={'/read/' + featured.id}>开始阅读 <ArrowRight size={17} /></Link>
+    <header className="library-masthead">
+      <div>
+        <p className="library-edition">英文阅读文库</p>
+        <h1><span lang="en">The Reading Room</span><span className="visually-hidden"> 文章库</span></h1>
       </div>
-      <Cover article={featured} className="featured-image" />
+      <button className="button secondary import-button" onClick={() => setImporting(true)}><Plus size={17} />导入文章</button>
+    </header>
+    <section className="featured" aria-label="精选文章">
+      <Link className="featured-cover" to={'/read/' + featured.id} tabIndex={-1} aria-label={'阅读精选文章 ' + featured.title}><Cover article={featured} /></Link>
+      <div className="featured-copy">
+        <p className="feature-label"><strong>编辑精选</strong><span>{featured.category}</span></p>
+        <h2 lang="en">{featured.title}</h2>
+        <p className="feature-dek">{featured.summary}</p>
+        <div className="feature-footer">
+          <p className="feature-meta">{featured.level} <span aria-hidden="true">·</span> {minutes(featured)} 分钟</p>
+          <Link className="feature-link" to={'/read/' + featured.id}>开始阅读 <ArrowUpRight size={17} /></Link>
+        </div>
+      </div>
     </section>
     {last && latest && <Link className="recent" to={'/read/' + last.id}>
-      <BookOpen size={19} /><div><small>{latest.completed ? '最近读完' : '继续上次阅读'}</small><strong>{last.title}</strong></div>
-      <span>{latest.completed ? '已读' : latest.percent + '%'}</span><ArrowRight size={17} />
+      <span className="recent-label"><BookOpen size={17} />{latest.completed ? '最近读完' : '继续上次阅读'}</span>
+      <strong lang="en">{last.title}</strong>
+      {!latest.completed && <span className="recent-progress">{latest.percent}%</span>}<ArrowRight size={17} />
     </Link>}
-    <div className="collection-title"><h2>探索文章</h2><span>{filtered.length} 篇文章</span></div>
-    <div className="collection-filter">
-      <div className="filter-tabs" aria-label="分类筛选">{categories.map((item) =>
-        <button key={item} aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}</div>
-      <div className="filter-fields">
-        <label className="search"><Search size={17} /><input aria-label="搜索文章" placeholder="搜索标题" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-        <select aria-label="难度筛选" value={level} onChange={(e) => setLevel(e.target.value)}><option value="">全部难度</option>{levels.map((item) => <option key={item}>{item}</option>)}</select>
-        <select aria-label="阅读状态筛选" value={state} onChange={(e) => setState(e.target.value)}><option value="">阅读状态</option>{['未读', '阅读中', '已读'].map((item) => <option key={item}>{item}</option>)}</select>
-      </div>
-    </div>
-    {filtered.length ? <div className="article-grid">{filtered.map((article) => {
-      const reading = progressById.get(article.id)
-      return <article className="article-card" key={article.id}>
-        <Link className="card-cover" to={'/read/' + article.id} tabIndex={-1} aria-hidden="true"><Cover article={article} /><span>{article.level}</span></Link>
-        <div className="card-copy"><div className="card-meta"><span>{article.category} · {article.original ? '原创示例素材' : '本地导入'}</span><span><Clock3 size={13} /> {minutes(article)} 分钟</span></div>
-          <h3 lang="en"><Link to={'/read/' + article.id}>{article.title}</Link></h3><p>{article.summary}</p>
-          <div className="card-bottom"><span className={'reading-state ' + (reading?.completed ? 'done' : '')}><i />{status(reading)}</span>
-            {!article.original && <button className="icon-button compact" onClick={() => setRemoving(article)} aria-label={'删除 ' + article.title}><Trash2 size={16} /></button>}
-            <Link to={'/read/' + article.id} aria-label={'阅读 ' + article.title} className="card-arrow"><ArrowUpRight size={19} /></Link>
-          </div>
+    <section className="article-collection" aria-labelledby="collection-title">
+      <div className="collection-title"><h2 id="collection-title">全部文章</h2><span aria-live="polite">{filtered.length} 篇</span></div>
+      <div className="collection-filter library-filters">
+        <div className="filter-tabs" role="group" aria-label="分类筛选">{categories.map((item) =>
+          <button key={item} aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}</div>
+        <div className="filter-fields">
+          <label className="search"><Search size={17} /><input aria-label="搜索文章" placeholder="搜索标题" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+          <select aria-label="难度筛选" value={level} onChange={(e) => setLevel(e.target.value)}><option value="">全部难度</option>{levels.map((item) => <option key={item}>{item}</option>)}</select>
+          <select aria-label="阅读状态筛选" value={state} onChange={(e) => setState(e.target.value)}><option value="">阅读状态</option>{['未读', '阅读中', '已读'].map((item) => <option key={item}>{item}</option>)}</select>
         </div>
-      </article>
-    })}</div> : <Empty title="没有找到文章" detail="试试更换关键词、分类或难度。" />}
+      </div>
+      {filtered.length ? <div className="article-grid">{filtered.map((article) => {
+        const reading = status(progressById.get(article.id))
+        return <article className="article-card" key={article.id}>
+          <Link className="card-cover" to={'/read/' + article.id} tabIndex={-1} aria-label={'封面 · ' + article.title}><Cover article={article} lazy /></Link>
+          <div className="card-copy">
+            <div className="card-meta"><span>{article.category} · {article.original ? '原创示例素材' : '本地导入'}</span><span>{article.level} · {minutes(article)} 分钟</span></div>
+            <h3 lang="en"><Link to={'/read/' + article.id}>{article.title}</Link></h3>
+            <p>{article.summary}</p>
+            <div className="card-bottom"><span className="reading-state" data-state={reading}>{reading}</span>
+              {!article.original && <button className="icon-button compact" onClick={() => setRemoving(article)} aria-label={'删除 ' + article.title}><Trash2 size={16} /></button>}
+              <Link to={'/read/' + article.id} aria-label={'阅读 ' + article.title} className="card-arrow"><ArrowUpRight size={19} /></Link>
+            </div>
+          </div>
+        </article>
+      })}</div> : <Empty title="没有找到文章" detail="试试更换关键词、分类或难度。" />}
+    </section>
     {importing && <ImportArticle close={() => setImporting(false)} />}
     {removing && <Modal title="删除这篇文章？" onClose={() => !deleting && setRemoving(undefined)}>
       <p>《{removing.title}》及其阅读进度、词条和笔记将从本地资料中删除。已记录的学习活动会保留。</p>

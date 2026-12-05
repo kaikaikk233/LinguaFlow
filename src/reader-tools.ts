@@ -5,7 +5,7 @@ import { request } from './ui'
 
 export type Selection = {
   quote: string; sentence: string; nearby: string; paragraph: number; lastParagraph: number
-  start: number; end: number; left: number; top: number; below: boolean
+  start: number; end: number; range: Range
 }
 
 export function readSelection(article: HTMLElement, paragraphs: string[]): Selection | undefined {
@@ -34,11 +34,9 @@ export function readSelection(article: HTMLElement, paragraphs: string[]): Selec
     : quote).slice(0, 4000)
   const previous = sentences[sentenceIndex - 1]?.segment ?? paragraphs[start.paragraph - 1] ?? ''
   const next = sentences.find(({ index }) => index >= end.offset && index > start.offset)?.segment ?? paragraphs[end.paragraph + 1] ?? ''
-  const rect = range.getBoundingClientRect()
-  const below = rect.top < 183 || (window.innerWidth < 650 && rect.bottom < window.innerHeight * 0.55)
   return { quote, sentence, nearby: previous.slice(-1150) + '\n' + next.slice(0, 1150),
     paragraph: start.paragraph, lastParagraph: end.paragraph, start: start.offset, end: end.offset,
-    left: rect.left + rect.width / 2, top: below ? rect.bottom + 12 : rect.top - 12, below }
+    range }
 }
 
 export async function lookupDictionary(word: string, refresh: boolean, signal: AbortSignal) {

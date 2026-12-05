@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, AudioLines, BookA, Bookmark, Check, CircleCheck, FilePenLine, Highlighter, PanelRight, Pause, Play, Settings2, Sparkles, Square, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookA, Bookmark, Check, CircleCheck, FilePenLine, Highlighter, PanelRight, Pause, Play, ScanText, Sparkles, Square, Type, Volume2, X } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { db, estimateDifficulty, finishArticle, levels, normalizeTerm, saveProgress, useLocal, type Article, type Dictionary, type Note, type Progress, type Word } from './data'
 import { examples } from './examples'
 import { Cover } from './library'
 import { Empty, Modal, ReaderPreferences, request, useWorkspace, type AiMode, type AiResult } from './ui'
 import { lookupDictionary, readSelection, useSpeech, type Selection } from './reader-tools'
+import { SelectionMenu } from './selection-menu'
+import './reader.css'
+
+const wideReaderQuery = '(min-width: 1180px)'
 
 function Paragraph({ value, index, notes, open }: { value: string; index: number; notes: Note[]; open: (note: Note) => void }) {
   const highlights = notes.filter((note) => note.paragraph <= index && note.lastParagraph >= index).map((note) => ({
@@ -23,7 +27,9 @@ function Paragraph({ value, index, notes, open }: { value: string; index: number
   })}</p>
 }
 
-function DictionaryPanel({ term, onClose, speak }: { term: string; onClose: () => void; speak: () => void }) {
+function DictionaryPanel({ term, onClose, speak, toggleSave, saved, saving }: {
+  term: string; onClose: () => void; speak: () => void; toggleSave: () => void; saved: boolean; saving: boolean
+}) {
   const [entry, setEntry] = useState<Dictionary>()
   const [attempts, retry] = useState(0)
   const [warning, setWarning] = useState('')
@@ -40,19 +46,25 @@ function DictionaryPanel({ term, onClose, speak }: { term: string; onClose: () =
     return () => controller.abort()
   }, [term, attempts])
   return <Modal title="词典释义" onClose={onClose}>
-    <div className="dictionary-title"><h3 lang="en">{entry?.word || term}</h3>
-      <button className="icon-button" aria-label="朗读词条" onClick={speak}><Volume2 size={20} /></button></div>
-    {entry?.ipa && <p className="dictionary-ipa">{entry.ipa}</p>}
+    <div className="dictionary-title">
+      <div><h3 lang="en">{entry?.word || term}</h3>{entry?.ipa && <p className="dictionary-ipa">{entry.ipa}</p>}</div>
+      <div className="dictionary-actions">
+        <button className="icon-button" aria-label="朗读词条" onClick={speak}><Volume2 size={18} /></button>
+        <button className="button secondary" aria-pressed={saved} disabled={saving} onClick={toggleSave}>
+          <Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />{saved ? '已收藏' : '收藏'}
+        </button>
+      </div>
+    </div>
     {busy && <p className="muted" role="status">正在查询词典…</p>}
     {warning && <div className="inline-notice" role="status">{warning} <button className="text-button" onClick={() => retry(attempts + 1)} disabled={busy}>重试</button></div>}
     {entry && <>
       <ol className="definitions">{entry.definitions.map((definition, index) => <li key={index}>
-        <span className="tag">{definition.pos || '释义'}</span>
+        <span className="definition-pos" lang={definition.pos ? 'en' : undefined}>{definition.pos || '释义'}</span>
         {definition.translations.length > 0 && <strong>{definition.translations.join('、')}</strong>}
         <p lang="en">{definition.definition}</p>
       </li>)}</ol>
-      {entry.offline ? <p className="muted small">来源为 LinguaFlow 原创离线演示词条。</p> :
-        <p className="muted small"><a href={entry.source} target="_blank" rel="noreferrer">Wiktionary 词条</a> ·
+      {entry.offline ? <p className="dictionary-source">来源为 LinguaFlow 原创离线演示词条。</p> :
+        <p className="dictionary-source"><a href={entry.source} target="_blank" rel="noreferrer">Wiktionary 词条</a> ·
           经 <a href="https://freedictionaryapi.com/" target="_blank" rel="noreferrer">FreeDictionaryAPI.com</a> 提供 ·
           <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer"> CC BY-SA 4.0</a></p>}
     </>}
@@ -77,8 +89,8 @@ function AiPanel({ selection, mode, close }: { selection: Selection; mode: AiMod
     ? [['中文语境义', result.meaning], ['词性与用法', result.usage], ['与词典义的差异', result.difference], ['短例句', result.example]]
     : result && 'translation' in result ? [['自然中文翻译', result.translation], ['句子主干', result.structure],
       ['从句与修饰成分', result.clauses], ['重点词组', result.phrases]] : []
-  return <Modal title={mode === 'context' ? 'AI 语境解释' : 'AI 长难句解析'} onClose={close}>
-    <blockquote className="import-preview" lang="en">{selection.quote}</blockquote>
+  return <Modal title={mode === 'context' ? 'AI 语境解释' : 'AI 长难句解析'} onClose={close} className="analysis-dialog">
+    <blockquote className="reading-quote" lang="en">{selection.quote}</blockquote>
     {busy && <p className="muted" role="status">模型正在分析原文…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <div className="analysis-sections">{sections.map(([label, value]) => <section key={label}><h3>{label}</h3>
@@ -105,7 +117,7 @@ function NoteEditor({ note, close }: { note: Note; close: () => void }) {
   }
   return <Modal title="句子笔记" onClose={() => !busy && close()}>
     <form className="form-stack" onSubmit={(e) => { e.preventDefault(); void commit() }}>
-      <blockquote className="import-preview" lang="en">{note.quote}</blockquote>
+      <blockquote className="reading-quote" lang="en">{note.quote}</blockquote>
       <label>备注<textarea rows={4} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="写下你想记住的用法或理解…" /></label>
       <div className="modal-actions"><button type="button" className="button secondary" onClick={close} disabled={busy}>取消</button>
         <button type="button" className="button danger" disabled={busy} onClick={() => void commit(true)}>删除高亮</button>
@@ -122,13 +134,18 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const words = useLocal(() => db.words.orderBy('id').toArray(), [], [] as Word[])
   const articleWords = words.filter((word) => word.articleId === article.id)
   const body = useRef<HTMLDivElement>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
+  const styleTrigger = useRef<HTMLButtonElement>(null)
+  const audioTrigger = useRef<HTMLButtonElement>(null)
+  const studyTrigger = useRef<HTMLButtonElement>(null)
   const [progress, setProgress] = useState<Progress>(initial ?? { articleId: article.id, completed: false, lastRead: 0, paragraph: 0, percent: 0 })
   const position = useRef(progress)
   const [control, setControl] = useState<'style' | 'audio'>()
   const [sidebar, setSidebar] = useState(false)
+  const [wideReader, setWideReader] = useState(() => window.matchMedia(wideReaderQuery).matches)
   const [tab, setTab] = useState<'words' | 'notes'>('words')
   const [selection, setSelection] = useState<Selection>()
-  const [lookup, setLookup] = useState<string>()
+  const [lookup, setLookup] = useState<Selection>()
   const [ai, setAI] = useState<{ mode: AiMode; selection: Selection }>()
   const [editNote, setEditNote] = useState<Note>()
   const [summary, setSummary] = useState(false)
@@ -137,7 +154,8 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   const speech = useSpeech(preferences)
   const difficulty = useMemo(() => estimateDifficulty(article.paragraphs), [article.paragraphs])
   const hasAi = Boolean(workspace.config || workspace.serverAi)
-  const term = selection ? normalizeTerm(selection.quote) : ''
+  const activeSelection = lookup ?? selection
+  const term = activeSelection ? normalizeTerm(activeSelection.quote) : ''
   const singleWord = /^[a-z][a-z'-]{0,79}$/.test(term)
   const saveable = term.length > 0 && term.length <= 100 && term.split(' ').length <= 6
   const saved = words.some((word) => word.id === term)
@@ -179,7 +197,6 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
       saveTimer = window.setTimeout(persist, 160)
     }
     const onScroll = () => {
-      setSelection(undefined)
       window.clearTimeout(scrollTimer)
       scrollTimer = window.setTimeout(measure, 70)
     }
@@ -207,37 +224,67 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
   }, [article.id, at, initial])
 
   useEffect(() => {
+    const width = window.matchMedia(wideReaderQuery)
+    const update = () => setWideReader(width.matches)
+    width.addEventListener('change', update)
+    return () => width.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => {
+    const articleBody = body.current
+    if (!articleBody) return
+    const touch = window.matchMedia('(pointer: coarse)')
     let timer = 0
     const changed = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        if (body.current) setSelection(readSelection(body.current, article.paragraphs))
-      }, 85)
+        setSelection(readSelection(articleBody, article.paragraphs))
+      }, touch.matches ? 145 : 75)
     }
     document.addEventListener('selectionchange', changed)
-    window.addEventListener('resize', changed)
-    return () => { window.clearTimeout(timer); document.removeEventListener('selectionchange', changed); window.removeEventListener('resize', changed) }
+    articleBody.addEventListener('pointerup', changed)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('selectionchange', changed)
+      articleBody.removeEventListener('pointerup', changed)
+    }
   }, [article.paragraphs])
 
   useEffect(() => {
-    if (!sidebar && !control) return
+    if (!sidebar && !control && !selection) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return
-      if (control) setControl(undefined)
-      else setSidebar(false)
+      if (selection) dismissSelection()
+      else if (control) {
+        const trigger = control === 'style' ? styleTrigger : audioTrigger
+        setControl(undefined)
+        trigger.current?.focus()
+      } else {
+        setSidebar(false)
+        studyTrigger.current?.focus()
+      }
     }
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [sidebar, control])
+  }, [sidebar, control, selection])
+
+  useEffect(() => {
+    if (!control) return
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolbar.current?.contains(event.target)) setControl(undefined)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [control])
 
   async function toggleWord() {
-    if (!selection || !saveable) return
+    if (!activeSelection || !saveable) return
     setSavingWord(true)
     try {
       const added = await db.transaction('rw', db.words, async () => {
         if (await db.words.get(term)) { await db.words.delete(term); return false }
         const now = Date.now()
-        await db.words.add({ id: term, term, articleId: article.id, paragraph: selection.paragraph, context: selection.sentence,
+        await db.words.add({ id: term, term, articleId: article.id, paragraph: activeSelection.paragraph, context: activeSelection.sentence,
           created: now, note: '', status: '未掌握', due: now, interval: 0, reviews: 0, streak: 0 })
         return true
       })
@@ -274,22 +321,53 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
     speech.start(values, kind)
   }
 
+  function toggleControl(next: 'style' | 'audio') {
+    dismissSelection()
+    setControl(control === next ? undefined : next)
+  }
+
+  function closeStudyPanel() {
+    setSidebar(false)
+    if (wideReader) studyTrigger.current?.focus()
+  }
+
+  const studyEntries = sidebar && <>
+    <div className="segmented study-tabs" role="group" aria-label="本篇学习内容">
+      <button aria-pressed={tab === 'words'} onClick={() => setTab('words')}>生词 <span>{articleWords.length}</span></button>
+      <button aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>笔记 <span>{notes.length}</span></button>
+    </div>
+    {tab === 'words' ? articleWords.length ? <ul className="sidebar-list">{articleWords.map((word) => <li key={word.id}>
+      <strong lang="en">{word.term}</strong><p lang="en">{word.context}</p>
+    </li>)}</ul> : <p className="study-panel-empty">划选单词后收藏，本篇生词会显示在这里。</p>
+      : notes.length ? <ul className="sidebar-list">{notes.map((note) => <li key={note.id}>
+        <p lang="en">{note.quote}</p>{note.note && <small>{note.note}</small>}
+        <button className="text-button" onClick={() => setEditNote(note)}><FilePenLine size={14} />编辑笔记</button>
+      </li>)}</ul> : <p className="study-panel-empty">选中原文并保存高亮，本篇笔记会显示在这里。</p>}
+    {tab === 'words' && <Link className="study-panel-link text-button" to="/words">打开生词本 <ArrowUpRight size={15} /></Link>}
+  </>
+
   return <>
-    <div className="reader-toolbar"><div className="reader-toolbar-inner">
-      <Link className="back-link" to="/"><ArrowLeft size={17} /> <span>文章库</span></Link>
-      <div className="reader-progress"><span>{progress.completed ? '已完成' : '阅读进度'}</span><progress max={100} value={progress.completed ? 100 : progress.percent} aria-label="阅读进度" />
+    <div className="reader-toolbar" ref={toolbar}><div className="reader-toolbar-inner">
+      <Link className="back-link" to="/"><ArrowLeft size={17} />文章库</Link>
+      <div className="reader-progress"><span>阅读进度</span><progress max={100} value={progress.completed ? 100 : progress.percent} aria-label="阅读进度" />
         <strong>{progress.completed ? 100 : progress.percent}%</strong></div>
       <div className="reader-actions">
-        <button className="icon-button" aria-label="阅读排版" aria-expanded={control === 'style'}
-          onClick={() => setControl(control === 'style' ? undefined : 'style')}><Settings2 size={19} /></button>
-        <button className="icon-button" aria-label="朗读设置" aria-expanded={control === 'audio'}
-          onClick={() => setControl(control === 'audio' ? undefined : 'audio')}><AudioLines size={20} /></button>
-        <button className="icon-button" aria-label="学习侧栏" aria-expanded={sidebar}
-          onClick={() => { setSidebar(!sidebar); setControl(undefined) }}><PanelRight size={19} /></button>
+        <button ref={styleTrigger} className="icon-button reader-tool" aria-label="阅读排版" title="阅读排版" aria-expanded={control === 'style'}
+          aria-controls={control === 'style' ? 'reader-controls' : undefined} onClick={() => toggleControl('style')}><Type size={19} /></button>
+        <button ref={audioTrigger} className="icon-button reader-tool" aria-label="朗读设置" title="朗读设置" aria-expanded={control === 'audio'}
+          aria-controls={control === 'audio' ? 'reader-controls' : undefined} data-playing={speech.state === 'playing'}
+          onClick={() => toggleControl('audio')}><AudioLines size={19} /></button>
+        <button ref={studyTrigger} className="icon-button reader-tool" aria-label="学习侧栏" title="本篇学习记录" aria-expanded={sidebar}
+          aria-controls={sidebar ? 'reader-learning' : undefined}
+          onClick={() => { dismissSelection(); setSidebar(!sidebar); setControl(undefined) }}><PanelRight size={19} /></button>
       </div>
-      {control && <div className="reader-popover">
-        <div className="popover-heading"><h2>{control === 'style' ? '阅读排版' : '原文朗读'}</h2>
-          <button className="icon-button" aria-label="关闭阅读控制面板" onClick={() => setControl(undefined)}><X size={17} /></button></div>
+      {control && <section className="reader-popover" id="reader-controls" aria-labelledby="reader-control-title">
+        <div className="popover-heading"><h2 id="reader-control-title">{control === 'style' ? '阅读排版' : '原文朗读'}</h2>
+          <button className="icon-button" aria-label="关闭阅读控制面板" onClick={() => {
+            const trigger = control === 'style' ? styleTrigger : audioTrigger
+            setControl(undefined)
+            trigger.current?.focus()
+          }}><X size={17} /></button></div>
         {control === 'style' ? <ReaderPreferences /> : speech.supported ? <div className="form-stack">
           <div className="audio-controls">
             <button className="button primary" onClick={() => speech.state !== 'idle' ? speech.toggle() : startSpeech(article.paragraphs, 'article')}>
@@ -306,14 +384,14 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
           </select></label>
           {speech.error && <p className="error" role="alert">{speech.error}</p>}
         </div> : <p className="muted">此浏览器不支持原生朗读。</p>}
-      </div>}
+      </section>}
     </div></div>
     {speech.error && control !== 'audio' && <div className="reader-message error" role="alert">{speech.error}</div>}
-    <main className={'reader-layout' + (sidebar ? ' with-sidebar' : '')} style={{ '--reading-width': preferences.width + 'px' } as CSSProperties}>
+    <main className={'reader-layout' + (sidebar && wideReader ? ' with-sidebar' : '')} style={{ '--reading-width': preferences.width + 'px' } as CSSProperties}>
       <article className="reader-article">
         <header className="reader-heading">
-          <div className="eyebrow">{article.category} <span>·</span> {article.original ? '原创示例素材' : '本地导入'}</div>
-          <h1 lang="en">{article.title}</h1>{article.original && <p>{article.summary}</p>}
+          <p className="reader-kicker"><strong>{article.category}</strong><span>{article.original ? '原创示例素材' : '本地导入'}</span></p>
+          <h1 lang="en">{article.title}</h1>{article.original && <p className="reader-dek">{article.summary}</p>}
           <div className="reader-meta"><label className="difficulty-label">难度
             <select aria-label="文章难度" value={article.level} onChange={async (e) => {
               const value = e.target.value as Article['level']
@@ -326,8 +404,8 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
           </div>
           {!article.original && <p className="muted small">自动估计 {difficulty.level} · 平均句长 {difficulty.average} 词 · 长词 {difficulty.long}%</p>}
         </header>
-        {article.original && <Cover article={article} className="reader-cover" />}
-        <p className="selection-hint"><Highlighter size={15} /> 选中英文可查词、朗读，或保存句子笔记。</p>
+        {article.original && <div className="reader-cover"><Cover article={article} /></div>}
+        <p className="selection-hint"><Highlighter size={14} />划选英文可查词、朗读或记笔记。</p>
         <div className="article-body" ref={body} lang="en"
           style={{ fontSize: preferences.fontSize + 'px', lineHeight: preferences.lineHeight }}>
           {article.paragraphs.map((value, index) => <Paragraph key={index} value={value} index={index} notes={notes} open={setEditNote} />)}
@@ -336,27 +414,25 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
           {progress.completed ? <button className="button primary" onClick={() => setSummary(true)}><Check size={18} />查看学习小结</button> :
             <button className="button primary" disabled={finishing} onClick={() => void complete()}><CircleCheck size={18} />标记为已完成</button>}
         </footer>
+        <nav className="reader-end-links" aria-label="继续学习">
+          <Link to="/words">生词本</Link><Link to="/stats">学习统计</Link><Link to="/settings">设置</Link>
+        </nav>
       </article>
-      {sidebar && <><button className="sidebar-scrim" aria-label="关闭学习侧栏" onClick={() => setSidebar(false)} />
-        <aside className="learning-sidebar" aria-label="本篇学习记录">
-          <div className="popover-heading"><h2>本篇学习记录</h2><button className="icon-button" aria-label="关闭学习侧栏" onClick={() => setSidebar(false)}><X size={18} /></button></div>
-          <div className="segmented"><button aria-pressed={tab === 'words'} onClick={() => setTab('words')}>生词 {articleWords.length}</button>
-            <button aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>笔记 {notes.length}</button></div>
-          {tab === 'words' ? articleWords.length ? <ul className="sidebar-list">{articleWords.map((word) => <li key={word.id}><strong lang="en">{word.term}</strong><p lang="en">{word.context}</p></li>)}</ul>
-            : <p className="muted">划选单词后收藏，本篇生词会显示在这里。</p>
-            : notes.length ? <ul className="sidebar-list">{notes.map((note) => <li key={note.id}>
-              <button className="text-button" onClick={() => setEditNote(note)}><FilePenLine size={15} />编辑笔记</button>
-              <p lang="en">{note.quote}</p>{note.note && <small>{note.note}</small>}
-            </li>)}</ul> : <p className="muted">选中原文并保存高亮，本篇笔记会显示在这里。</p>}
+      {sidebar && wideReader && <aside className="learning-sidebar" id="reader-learning" aria-labelledby="reader-study-title">
+          <div className="popover-heading"><h2 id="reader-study-title">本篇学习记录</h2>
+            <button className="icon-button" aria-label="关闭学习侧栏" onClick={closeStudyPanel}><X size={18} /></button>
+          </div>
+          {studyEntries}
         </aside>
-      </>}
+      }
     </main>
-    {selection && !lookup && !editNote && !ai && !summary && <div className={'selection-menu ' + (selection.below ? 'below' : 'above')}
-      style={{ '--selection-left': selection.left + 'px', '--selection-top': selection.top + 'px' } as CSSProperties}
-      aria-label="划词工具" onPointerDown={(event) => event.preventDefault()}>
+    {sidebar && !wideReader && <Modal className="learning-dialog" id="reader-learning" title="本篇学习记录"
+      closeLabel="关闭学习侧栏" onClose={closeStudyPanel}>{studyEntries}</Modal>}
+    {selection && !control && !lookup && !editNote && !ai && !summary && (!sidebar || wideReader) &&
+      <SelectionMenu range={selection.range} toolbar={toolbar}>
       <div className="selection-actions">
         <button disabled={!singleWord} title={singleWord ? '查询基础词典' : '词典仅支持单个英文词'}
-          onClick={() => { setLookup(term); dismissSelection() }}><BookA size={16} />词典</button>
+          onClick={() => { setLookup(selection); dismissSelection() }}><BookA size={16} />词典</button>
         <button disabled={!saveable || savingWord} aria-pressed={saved} onClick={toggleWord}><Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />{saved ? '已收藏' : '收藏'}</button>
         <button onClick={() => startSpeech([selection.quote], 'selection')}><Volume2 size={16} />发音</button>
         <button onClick={addHighlight}><Highlighter size={16} />笔记</button>
@@ -365,11 +441,12 @@ function ReaderContent({ article, initial, at }: { article: Article; initial?: P
         }}><Sparkles size={16} />语境</button>
         <button disabled={!hasAi} title={hasAi ? undefined : '请在设置中配置 AI API'} onClick={() => {
           setAI({ mode: 'sentence', selection }); dismissSelection()
-        }}><Sparkles size={16} />析句</button>
+        }}><ScanText size={16} />析句</button>
       </div>
-      {!hasAi && <Link to="/settings" onPointerDown={(e) => e.stopPropagation()}>配置 AI 后可使用语境解释与析句 <ArrowRight size={12} /></Link>}
-    </div>}
-    {lookup && <DictionaryPanel key={lookup} term={lookup} onClose={() => setLookup(undefined)} speak={() => startSpeech([lookup], 'selection')} />}
+      {!hasAi && <Link className="selection-settings" to="/settings">配置 AI 后可使用语境解释与析句 <ArrowRight size={13} /></Link>}
+    </SelectionMenu>}
+    {lookup && <DictionaryPanel key={term} term={term} onClose={() => setLookup(undefined)}
+      speak={() => startSpeech([term], 'selection')} toggleSave={toggleWord} saved={saved} saving={savingWord} />}
     {editNote && <NoteEditor key={editNote.id} note={editNote} close={() => setEditNote(undefined)} />}
     {ai && <AiPanel mode={ai.mode} selection={ai.selection} close={() => setAI(undefined)} />}
     {summary && <Modal title="阅读学习小结" onClose={() => setSummary(false)}>

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function selectText(page: Page, paragraph: number, phrase: string) {
   const block = page.locator('[data-paragraph="' + paragraph + '"]')
@@ -41,6 +41,30 @@ async function dragWord(page: Page, paragraph: number, word: string) {
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(word)
 }
 
+async function expectSelectionPlacement(page: Page, fraction: number, side: 'above' | 'below') {
+  await page.evaluate((target) => {
+    const range = window.getSelection()!.getRangeAt(0)
+    window.scrollBy(0, range.getBoundingClientRect().top - innerHeight * target)
+  }, fraction)
+  const menu = page.getByRole('group', { name: '划词工具' })
+  await expect.poll(() => menu.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const selection = window.getSelection()!.getRangeAt(0).getBoundingClientRect()
+    const toolbar = document.querySelector('.reader-toolbar')!.getBoundingClientRect()
+    return {
+      fits: box.left >= 0 && box.right <= innerWidth && box.top >= toolbar.bottom && box.bottom <= innerHeight,
+      side: box.bottom <= selection.top ? 'above' : box.top >= selection.bottom ? 'below' : 'overlap',
+    }
+  })).toEqual({ fits: true, side })
+}
+
+async function expectCompactSheet(sheet: Locator) {
+  await expect.poll(() => sheet.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    return { atBottom: Math.abs(bounds.bottom - innerHeight) < 2, fitsContent: bounds.height < innerHeight * 0.6 }
+  })).toEqual({ atBottom: true, fitsContent: true })
+}
+
 test('桌面阅读、离线查词、高亮、复习和打卡持久化', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -61,29 +85,49 @@ test('桌面阅读、离线查词、高亮、复习和打卡持久化', async ({
   })
   await page.goto('/')
   await expect(page.locator('.article-card')).toHaveCount(5)
+  const search = page.getByRole('searchbox', { name: '搜索文章' })
+  await search.fill('Morning')
+  await expect(page.locator('.article-card')).toHaveCount(1)
+  await expect(page.locator('.article-card')).toContainText('A Morning Without a Clock')
+  await search.clear()
   await page.getByRole('link', { name: '开始阅读' }).click()
   await expect(page.getByRole('heading', { name: 'The Quiet Architecture of Cities', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '阅读排版' }).click()
   await page.getByRole('slider', { name: /字号/ }).press('ArrowRight')
   await page.getByRole('slider', { name: /行距/ }).press('ArrowRight')
+  await page.getByRole('button', { name: '护眼', exact: true }).click()
   await expect(page.locator('.article-body')).toHaveCSS('font-size', '22px')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '阅读排版' })).toBeFocused()
   await page.reload()
   await expect(page.locator('.article-body')).toHaveCSS('font-size', '22px')
   await expect(page.locator('.article-body')).toHaveCSS('line-height', '41.8px')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
   await dragWord(page, 0, 'staircase')
   await expect(page.getByRole('button', { name: '语境' })).toBeDisabled()
   await page.getByRole('button', { name: '词典' }).click()
-  await expect(page.getByRole('dialog').getByText('楼梯')).toBeVisible()
-  await expect(page.getByRole('dialog').getByText(/原创离线演示词条/)).toBeVisible()
-  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+  const dictionary = page.getByRole('dialog', { name: '词典释义' })
+  await expect(dictionary.getByText('楼梯')).toBeVisible()
+  await expect(dictionary.getByText(/原创离线演示词条/)).toBeVisible()
+  await dictionary.getByRole('button', { name: '收藏', exact: true }).click()
+  await expect(dictionary.getByRole('button', { name: '已收藏', exact: true })).toBeVisible()
+  await dictionary.getByRole('button', { name: '关闭' }).click()
   await selectText(page, 0, 'staircase')
-  await page.getByRole('button', { name: '收藏', exact: true }).click()
   await expect(page.getByRole('button', { name: '已收藏' })).toBeVisible()
   await selectText(page, 1, 'The garden was not designed as a destination.')
   await page.getByRole('button', { name: '笔记', exact: true }).click()
   await page.getByLabel('备注').fill('场所与设计')
   await page.getByRole('button', { name: '保存高亮与笔记' }).click()
   await expect(page.locator('mark')).toContainText('The garden was not designed as a destination.')
+  const learning = page.getByRole('button', { name: '学习侧栏', exact: true })
+  await learning.click()
+  const sidebar = page.getByRole('complementary', { name: '本篇学习记录' })
+  await expect(sidebar.getByText('staircase', { exact: true })).toBeVisible()
+  await sidebar.getByRole('button', { name: /笔记 1/ }).click()
+  await expect(sidebar.getByText('场所与设计')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(sidebar).toHaveCount(0)
+  await expect(learning).toBeFocused()
   await page.waitForTimeout(350)
   await expect.poll(() => page.locator('.reader-progress progress').getAttribute('value')).not.toBe('0')
   await page.reload()
@@ -167,7 +211,18 @@ test('桌面阅读、离线查词、高亮、复习和打卡持久化', async ({
 test('移动端文件与粘贴导入、网址失败和跨空库恢复备份', async ({ browser }, testInfo) => {
   const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 375, height: 812 }, acceptDownloads: true })
   const page = await context.newPage()
+  await page.route('**/api/dictionary/**', (route) => route.fulfill({ status: 502, json: { error: '在线词典暂时无法访问。' } }))
   await page.goto('/')
+  await page.getByRole('link', { name: '开始阅读' }).tap()
+  await selectText(page, 2, 'refuge')
+  await expectSelectionPlacement(page, 0.26, 'below')
+  await expectSelectionPlacement(page, 0.88, 'above')
+  await page.getByRole('button', { name: '词典', exact: true }).tap()
+  const dictionary = page.getByRole('dialog', { name: '词典释义' })
+  await expect(dictionary.getByText('庇护处')).toBeVisible()
+  await expectCompactSheet(dictionary)
+  await dictionary.getByRole('button', { name: '关闭', exact: true }).tap()
+  await page.getByRole('link', { name: '文章库', exact: true }).tap()
   await page.getByRole('button', { name: '导入文章' }).click()
   await page.getByRole('button', { name: '公开网址' }).click()
   await page.getByLabel('文章网址').fill('http://127.0.0.1/unsafe')
@@ -184,12 +239,15 @@ test('移动端文件与粘贴导入、网址失败和跨空库恢复备份', as
   await expect(page.getByRole('button', { name: '已收藏' })).toBeVisible()
   await page.evaluate(() => window.getSelection()?.removeAllRanges())
   await page.getByRole('button', { name: '学习侧栏', exact: true }).click()
-  await expect(page.getByRole('complementary', { name: '本篇学习记录' })).toBeVisible()
-  await page.getByRole('complementary').getByRole('button', { name: '关闭学习侧栏' }).click()
+  const studySheet = page.getByRole('dialog', { name: '本篇学习记录' })
+  await expect(studySheet.getByText('folds', { exact: true })).toBeVisible()
+  await expectCompactSheet(studySheet)
+  await studySheet.getByRole('button', { name: '关闭学习侧栏' }).click()
+  await expect(page.getByRole('button', { name: '学习侧栏', exact: true })).toBeFocused()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '标记为已完成' }).click()
   await page.getByRole('button', { name: '返回阅读' }).click()
-  await page.getByRole('navigation').getByRole('link', { name: '文章库' }).click()
+  await page.getByRole('link', { name: '文章库', exact: true }).click()
   await page.getByRole('button', { name: '导入文章' }).click()
   await page.getByLabel('文章标题').fill('A Tower of Books')
   await page.getByLabel('英文正文').fill('The tower was low. Books covered the floor.\n\nWe moved one book into the light.')

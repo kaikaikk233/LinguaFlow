@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, BookOpen, Check, CircleAlert, X } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, Check, CircleAlert, X } from 'lucide-react'
 import { db, defaults, useLocal, type Preferences } from './data'
 import { Link } from 'react-router'
 
@@ -50,7 +50,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [toast])
   useEffect(() => {
-    document.documentElement.dataset.theme = preferences.theme
+    const root = document.documentElement
+    root.dataset.theme = preferences.theme
+    const paper = getComputedStyle(root).getPropertyValue('--bg').trim()
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', paper)
   }, [preferences.theme])
 
   function savePreferences(updates: Partial<Preferences>) {
@@ -73,28 +76,41 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   </Context.Provider>
 }
 
-export function PageHeading({ kicker, title, detail, children }: { kicker: string; title: string; detail: string; children?: ReactNode }) {
-  return <div className="page-heading">
-    <div><div className="eyebrow">{kicker}</div><h1>{title}</h1><p>{detail}</p></div>
-    {children}
-  </div>
+export function PageHeading({ title }: { title: string }) {
+  return <header className="page-heading"><h1>{title}</h1></header>
 }
 
 export function Empty({ title, detail, link }: { title: string; detail: string; link?: [string, string] }) {
-  return <div className="empty"><BookOpen size={26} /><h3>{title}</h3><p>{detail}</p>
+  return <div className="empty"><h2>{title}</h2><p>{detail}</p>
     {link && <Link className="button secondary" to={link[0]}>{link[1]} <ArrowRight size={16} /></Link>}
   </div>
 }
 
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Modal({ title, children, onClose, id, className, closeLabel = '关闭' }: {
+  title: string; children: ReactNode; onClose: () => void; id?: string; className?: string; closeLabel?: string
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog ref={dialog} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); onClose() }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="modal-content">
-      <div className="modal-header"><h2>{title}</h2><button className="icon-button" aria-label="关闭" onClick={onClose}><X size={20} /></button></div>
-      {children}
-    </section>
+  const titleId = useId()
+  useEffect(() => {
+    const element = dialog.current
+    const previous = document.activeElement
+    element?.showModal()
+    return () => {
+      if (element?.open) element.close()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+  return <dialog ref={dialog} id={id} className={className ? 'modal ' + className : 'modal'} aria-labelledby={titleId}
+    onCancel={(event) => { event.preventDefault(); onClose() }}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom) onClose()
+    }}>
+    <header className="modal-header"><h2 id={titleId}>{title}</h2>
+      <button className="icon-button" type="button" aria-label={closeLabel} onClick={onClose}><X size={19} /></button>
+    </header>
+    <div className="modal-content">{children}</div>
   </dialog>
 }
 
@@ -110,7 +126,7 @@ export function ReaderPreferences() {
     <fieldset><legend>阅读主题</legend><div className="theme-picker">
       {([['light', '浅色'], ['sepia', '护眼'], ['dark', '深色']] as const).map(([theme, label]) =>
         <button type="button" key={theme} className={'theme-swatch ' + theme} aria-pressed={theme === preferences.theme}
-          onClick={() => savePreferences({ theme })}><span>Aa</span>{label}</button>)}
+          onClick={() => savePreferences({ theme })}><span lang="en" aria-hidden="true">Aa</span>{label}</button>)}
     </div></fieldset>
   </div>
 }

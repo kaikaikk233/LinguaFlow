@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, CalendarClock, Layers3, Search, Trash2, Volume2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Search, Trash2, Volume2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { allArticles, db, mastery, ratings, recordReview, useLocal, type Article, type Dictionary, type Rating, type Word } from './data'
 import { lookupDictionary, useSpeech } from './reader-tools'
@@ -19,7 +19,7 @@ function WordEditor({ word, close }: { word: Word; close: () => void }) {
       try { await db.words.update(word.id, { note: note.trim(), status }); notify('词条已更新'); close() }
       catch { notify('保存失败，请重试。', true) } finally { setBusy(false) }
     }}>
-      <blockquote className="import-preview" lang="en">{word.context}</blockquote>
+      <blockquote className="reading-quote" lang="en">{word.context}</blockquote>
       <label>掌握度<select aria-label="掌握度" value={status} onChange={(e) => setStatus(e.target.value as Word['status'])}>
         {mastery.map((item) => <option key={item}>{item}</option>)}</select></label>
       <label>备注<textarea rows={4} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="添加自己的释义或记忆方法…" /></label>
@@ -46,14 +46,13 @@ function ReviewCard({ word, submit, busy }: { word: Word; submit: (rating: Ratin
     return () => controller.abort()
   }, [revealed, word.term])
   return <section className="review-card">
-    <div className="eyebrow">ACTIVE RECALL</div>
     <div className="review-term"><h2 lang="en">{word.term}</h2>{speech.supported &&
       <button className="icon-button" aria-label="朗读词条" onClick={() => speech.start([word.term], 'selection')}><Volume2 size={20} /></button>}</div>
     {speech.error && <p className="error">{speech.error}</p>}
     {!revealed ? <><p className="muted">先回想这个词在原文中的意思。</p>
       <button className="button primary" onClick={() => setRevealed(true)}>显示原句与释义 <ArrowRight size={16} /></button></> :
       <div className="review-answer">
-        <blockquote lang="en">{word.context}</blockquote>
+        <blockquote className="reading-quote" lang="en">{word.context}</blockquote>
         {word.note && <p>{word.note}</p>}
         {loading && <p className="muted small" role="status">正在查询释义…</p>}
         {warning && <p className="muted small">{warning}</p>}
@@ -83,9 +82,13 @@ function Review({ words, now, close }: { words: Word[]; now: number; close: () =
     } catch { notify('无法保存复习结果，请重试。', true) }
     finally { setBusy(false) }
   }
-  return <main className="page narrow">
+  return <main className="page narrow review-page">
     <button className="back-link" onClick={close}><ArrowLeft size={17} />返回生词本</button>
-    <PageHeading kicker="SPACED REPETITION" title="今日复习" detail={'剩余 ' + queue.length + ' 张 · 已完成 ' + graded.length + ' 张'} />
+    <PageHeading title="今日复习" />
+    <div className="review-progress">
+      <p>剩余 {queue.length} 张 <span aria-hidden="true">·</span> 已完成 {graded.length} 张</p>
+      {queue.length + graded.length > 0 && <progress max={queue.length + graded.length} value={graded.length} aria-label="复习进度" />}
+    </div>
     {active ? <ReviewCard key={active.id} word={active} submit={(rating) => void submit(rating)} busy={busy} />
       : <Empty title={graded.length ? '本轮复习已完成' : '今日暂无到期卡片'} detail={graded.length ? '下次复习时间已按你的记忆反馈更新。' : '收藏新词后可立即进行第一次复习。'} />}
     {graded.length > 0 && <section className="study-section"><h2>本轮结果</h2>
@@ -122,12 +125,13 @@ export function Words() {
     .sort((a, b) => b.created - a.created)
 
   if (reviewing) return <Review words={words} now={now} close={() => setParams({})} />
-  return <main className="page">
-    <PageHeading kicker="VOCABULARY" title="生词本" detail="保存词语出现的原句，按自己的记忆节奏复习。">
-      <button className="button primary" onClick={() => setParams({ review: '1' })}><Layers3 size={18} />开始复习</button>
-    </PageHeading>
-    <div className="vocab-banner"><div><CalendarClock size={23} /><p><strong>{due}</strong> 张待复习</p></div>
-      <span>已收藏 {words.length} 个词条 · 已掌握 {words.filter((item) => item.status === '已掌握').length} 个</span></div>
+  return <main className="page words-page">
+    <PageHeading title="生词本" />
+    <section className="vocab-banner" aria-label="复习概览">
+      <div className="vocab-count"><strong>{due}</strong><div><h2>张待复习</h2>
+        <p>已收藏 {words.length} 个词条 <span aria-hidden="true">·</span> 已掌握 {words.filter((item) => item.status === '已掌握').length} 个</p></div></div>
+      <button className="button primary" onClick={() => setParams({ review: '1' })}>开始复习 <ArrowRight size={16} /></button>
+    </section>
     <div className="collection-filter words-filter"><label className="search"><Search size={17} /><input type="search" aria-label="搜索生词" placeholder="搜索单词、原句或备注" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
       <div className="filter-fields"><select aria-label="掌握度筛选" value={state} onChange={(e) => setState(e.target.value)}>
         <option value="">全部掌握度</option>{mastery.map((item) => <option key={item}>{item}</option>)}</select>
@@ -137,8 +141,8 @@ export function Words() {
     {filtered.length ? <div className="word-list">{filtered.map((word) => {
       const article = articleById.get(word.articleId)
       return <article className="word-card" key={word.id}>
-        <div className="word-card-top"><div><h2 lang="en"><Bookmark size={20} />{word.term}</h2><span className="tag">{word.status}</span></div>
-          <div><button className="button secondary compact" onClick={() => setEditing(word)}>编辑</button>
+        <div className="word-card-top"><div><h2 lang="en">{word.term}</h2><span className="word-status" data-status={word.status}>{word.status}</span></div>
+          <div><button className="text-button" onClick={() => setEditing(word)}>编辑</button>
             <button className="icon-button" aria-label={'删除词条 ' + word.term} onClick={() => setRemoving(word)}><Trash2 size={17} /></button></div></div>
         <blockquote lang="en">{word.context}</blockquote>{word.note && <p>{word.note}</p>}
         <div className="word-card-footer">

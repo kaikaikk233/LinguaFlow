@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowDownToLine, ArrowUpFromLine, BookOpen, Database, KeyRound, Link2, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Link2 } from 'lucide-react'
 import { exportBackup, parseBackup, restoreBackup, type Backup } from './data'
 import { Modal, PageHeading, ReaderPreferences, request, useWorkspace, type AiConfig } from './ui'
 
@@ -52,12 +52,19 @@ export function Settings() {
   }
 
   return <main className="page settings-page">
-    <PageHeading kicker="PREFERENCES" title="设置" detail="调整阅读体验，管理本地数据与可选 AI 服务。" />
+    <PageHeading title="设置" />
     <div className="settings-layout">
-      <section className="panel settings-section">
-        <h2><KeyRound size={20} />AI API <span className="tag">{config ? '会话已启用' : serverAi ? '服务端已配置' : '未启用'}</span></h2>
-        <p className="muted">按需使用你的 OpenAI-compatible 模型。连通性测试和文章分析会发送请求，可能产生 API 费用。</p>
-        <form className="form-stack" onSubmit={save} autoComplete="off">
+      <section className="settings-section">
+        <header className="settings-label"><h2>阅读偏好</h2><p>应用到每篇文章，保存在当前浏览器。</p></header>
+        <div className="settings-fields"><ReaderPreferences /></div>
+      </section>
+      <section className="settings-section">
+        <header className="settings-label">
+          <h2>AI API</h2>
+          <span className="settings-service-status" data-enabled={Boolean(config || serverAi)}>{config ? '会话已启用' : serverAi ? '服务端已配置' : '未启用'}</span>
+          <p>使用兼容 OpenAI 的模型解释词句。连通性测试和文章分析可能产生 API 费用。</p>
+        </header>
+        <form className="form-stack settings-fields" onSubmit={save} autoComplete="off">
           <label>API Base URL<input type="url" maxLength={1000} placeholder="https://api.example.com/v1" value={draft.baseUrl}
             onChange={(e) => { setDraft({ ...draft, baseUrl: e.target.value }); setTest('idle') }} /></label>
           <label>模型名称<input maxLength={200} placeholder="由模型服务商提供" value={draft.model}
@@ -74,14 +81,11 @@ export function Settings() {
           </div>
           {test === 'success' && <div className="inline-notice" role="status">模型服务已成功返回响应。</div>}
           {error && <p className="error" role="alert">{error}</p>}
+          <p className="settings-foot">设置中的密钥随刷新清除。也可从服务端 <code>.env</code> 加载配置。</p>
         </form>
-        <p className="settings-foot"><ShieldCheck size={16} />设置中的密钥随刷新清除。也可从服务端 .env 加载配置。</p>
       </section>
-      <section className="panel settings-section"><h2><SlidersHorizontal size={20} />默认阅读偏好</h2>
-        <p className="muted">偏好保存在当前浏览器，自动应用到每篇文章。</p><ReaderPreferences />
-      </section>
-      <section className="panel settings-section"><h2><Database size={20} />本地学习数据</h2>
-        <p className="muted">备份自导入文章、阅读进度、生词与复习计划、笔记、统计和阅读偏好。导入前可以预览记录数量。</p>
+      <section className="settings-section">
+        <header className="settings-label"><h2>本地学习数据</h2><p>备份文章、进度、生词、复习记录、笔记和偏好。导入时可预览记录数量。</p></header>
         <div className="button-row">
           <button type="button" className="button secondary" disabled={fileBusy} onClick={() => void download()}><ArrowDownToLine size={17} />导出 JSON</button>
           <button type="button" className="button secondary" disabled={fileBusy} onClick={() => fileInput.current?.click()}><ArrowUpFromLine size={17} />导入 JSON</button>
@@ -98,9 +102,12 @@ export function Settings() {
           }} />
         </div>
       </section>
-      <section className="panel settings-section"><h2><BookOpen size={20} />内容与来源</h2>
-        <p>示例文章为 LinguaFlow 原创，封面用 OpenAI ImageGen 生成。导入的文章仅保存在当前浏览器，请导入有权使用的内容。</p>
-        <p>在线词典由 <a href="https://freedictionaryapi.com/" target="_blank" rel="noreferrer">FreeDictionaryAPI.com</a> 提供，原始释义来自 Wiktionary，适用 <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>。浏览器原生朗读的音色取决于设备。</p>
+      <section className="settings-section">
+        <header className="settings-label"><h2>内容与来源</h2></header>
+        <div className="settings-sources">
+          <p>示例文章为 LinguaFlow 原创，封面用 OpenAI ImageGen 生成。导入的文章仅保存在当前浏览器，请导入有权使用的内容。</p>
+          <p>在线词典由 <a href="https://freedictionaryapi.com/" target="_blank" rel="noreferrer">FreeDictionaryAPI.com</a> 提供，原始释义来自 Wiktionary，适用 <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>。浏览器原生朗读的音色取决于设备。</p>
+        </div>
       </section>
     </div>
     {pending && <Modal title="确认恢复学习备份" onClose={() => !fileBusy && setPending(undefined)}>
