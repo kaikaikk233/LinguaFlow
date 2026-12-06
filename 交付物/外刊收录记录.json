@@ -1,0 +1,93 @@
+{
+  "basis": "Cumulative first collection time for the entries retained in the newer catalog, verified against the prior snapshot.",
+  "milestones": [
+    {
+      "at": "2026-12-05T14:09:46.754Z",
+      "count": 25,
+      "sourceIds": [
+        "noaa"
+      ]
+    },
+    {
+      "at": "2026-12-05T14:10:26.795Z",
+      "count": 102,
+      "sourceIds": [
+        "global-voices"
+      ]
+    },
+    {
+      "at": "2026-12-05T14:11:02.040Z",
+      "count": 199,
+      "sourceIds": [
+        "voa"
+      ]
+    },
+    {
+      "at": "2026-12-05T14:11:30.177Z",
+      "count": 304,
+      "sourceIds": [
+        "noaa"
+      ]
+    },
+    {
+      "at": "2026-12-05T14:27:32.776Z",
+      "count": 425,
+      "sourceIds": [
+        "earth-observatory"
+      ]
+    },
+    {
+      "at": "2026-12-05T15:06:27.695Z",
+      "count": 426,
+      "sourceIds": [
+        "gutenberg"
+      ]
+    }
+  ],
+  "before": {
+    "revision": 449,
+    "count": 425,
+    "sha256": "208bdb9da7ace0d99202e4aba02ddbbf023282392fb56b1145258e567ac8875b"
+  },
+  "after": {
+    "revision": 450,
+    "count": 426,
+    "sha256": "5585ab0e1303abeaf8151c4beff87d8e361b2f5dd3d6d27df427adc948795a83"
+  },
+  "publishers": [
+    {
+      "id": "earth-observatory",
+      "name": "NASA Earth Observatory"
+    },
+    {
+      "id": "global-voices",
+      "name": "Global Voices"
+    },
+    {
+      "id": "gutenberg",
+      "name": "Project Gutenberg"
+    },
+    {
+      "id": "nasa",
+      "name": "NASA"
+    },
+    {
+      "id": "noaa",
+      "name": "NOAA Ocean Service"
+    },
+    {
+      "id": "owid",
+      "name": "Our World in Data"
+    },
+    {
+      "id": "voa",
+      "name": "VOA Learning English"
+    }
+  ],
+  "added": {
+    "count": 1,
+    "title": "Dracula",
+    "publisher": "Project Gutenberg",
+    "url": "https://www.gutenberg.org/ebooks/345"
+  }
+}

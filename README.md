@@ -4,18 +4,20 @@ LinguaFlow 是一个在本机运行的英文阅读与学习应用。首页提供
 
 ![LinguaFlow 文章库](docs/screenshots/library.jpg)
 
-[阅读器截图](docs/screenshots/reader.jpg) · [快速体验](docs/DEMO.md) · [测试记录](docs/TEST_REPORT.md)
+[阅读器截图](docs/screenshots/reader.jpg) · [快速体验](docs/DEMO.md) · [测试记录](docs/TEST_REPORT.md) · [参赛交付物](交付物/README.md)
 
 ## 启动
 
 使用 Node.js **22.13+** 和 npm，浏览器使用近期版本的 Chrome、Edge、Firefox 或 Safari。浏览器需要允许 IndexedDB。朗读还需要设备支持 Web Speech API 并提供英语声音。
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
 打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。一个本机进程同时提供前端和 API。开发和生产服务默认使用相同端口，请先停止开发服务再运行生产版本。固定使用同一个浏览器、主机名和端口可以访问同一份本地学习数据。
+
+首次启动可从「我的文库」打开原创示例 **The Quiet Architecture of Cities**，划选 `refuge` 体验查词、收藏和复习。外刊会在应用运行期间分批收录。
 
 ```sh
 npm run build
@@ -23,14 +25,14 @@ npm run start
 npm test
 ```
 
-`npm run preview` 等同于 `npm run start`。已有锁文件时也可用 `npm ci` 安装。运行端到端测试时，先执行 `npx playwright install chromium`，再执行 `npm run test:e2e`。如果已有 Chrome，可将环境变量 `PLAYWRIGHT_CHANNEL` 设为 `chrome`。本机端口冲突时，可通过 `PORT` 修改应用端口，通过 `PLAYWRIGHT_PORT` 修改测试端口。
+`npm run preview` 等同于 `npm run start`。运行端到端测试时，先执行 `npx playwright install chromium`，再执行 `npm run test:e2e`。如果已有 Chrome，可将环境变量 `PLAYWRIGHT_CHANNEL` 设为 `chrome`。本机端口冲突时，可通过 `PORT` 修改应用端口，通过 `PLAYWRIGHT_PORT` 修改测试端口。
 
 ## 主要功能
 
 | 类型 | 可用功能 |
 | --- | --- |
 | 首页 | 查看今日精选、续读、待复习词汇、个性化推荐和最新外刊。精选可主动换篇 |
-| 文章广场 | 全文或标题检索，按来源、主题、难度和阅读状态筛选，按最新发布、最近收录或个人偏好排序 |
+| 文章广场 | 全文或标题检索，按来源、主题、难度和阅读状态筛选，按最新发布、最近收录或个人偏好排序，支持指定页跳转 |
 | 我的文库 | 管理原创示例、收藏、已读内容及自行导入的文章。支持粘贴正文、批量上传 TXT、Markdown、PDF、DOCX、批量导入网址及保存 RSS 订阅 |
 | 阅读器 | 继续上次阅读，调整字体大小、行距和主题，划词查词、朗读、高亮和记笔记，查看本篇学习小结 |
 | 生词与复习 | 收藏生词并保留原句与来源，管理掌握度，使用四级记忆反馈进行间隔复习 |
@@ -103,4 +105,4 @@ npm test
 
 ## AI 工具使用声明
 
-本项目使用 **OpenAI Codex** 协助实现应用、编写示例文章与测试，使用 **OpenAI ImageGen** 生成示例封面。
+本项目使用 **OpenAI Codex** 协助实现阅读与复习、排查外刊同步、编写示例文章及回归测试，使用 **OpenAI ImageGen** 生成示例封面。具体代码、提交和验证见 [开发文档](交付物/开发文档.md)。
